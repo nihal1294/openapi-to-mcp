@@ -27,6 +27,31 @@ META: dict[str, Any] = {
 }
 
 
+CATALOG = """
+import type { Catalog } from '../runtime/catalog.js';
+import { getCustomTools } from './tools.js';
+
+const source = getCustomTools().find(item => item.tool.name === 'interactive')!;
+const dynamic = { ...source, tool: { ...source.tool, name: 'dynamic_interactive' } };
+let revision = 0;
+let attempt = 0;
+
+export function getCatalog(): Catalog {
+  return {
+    snapshot: () => ({ toolsRevision: String(revision), tools: [dynamic] }),
+    authorize: async (kind, name) => {
+      if (kind !== 'tool' || name !== dynamic.tool.name) return true;
+      await Promise.resolve();
+      attempt += 1;
+      if (attempt === 2) return false;
+      if (attempt === 3) revision += 1;
+      return true;
+    },
+  };
+}
+"""
+
+
 @pytest.fixture(scope="module")
 def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     output = tmp_path_factory.mktemp("interaction-http") / "server"
@@ -44,6 +69,7 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     assert result.exit_code == 0, result.output
     (output / "src/custom/tools.ts").write_text(TOOLS, encoding="utf-8")
+    (output / "src/custom/catalog.ts").write_text(CATALOG, encoding="utf-8")
     npm = shutil.which("npm")
     assert npm
     for command in (
@@ -148,3 +174,33 @@ def test_modern_http_logging(project: Path, enabled: str) -> None:
             ]
             assert logs == (expected if enabled == "true" else [])
             assert messages[-1]["result"]["content"][0]["text"] == "done"
+
+
+def test_dynamic_continuation_survives_denial_and_revision_change(
+    project: Path,
+) -> None:
+    with running_server(project) as (base, _):
+        name = "dynamic_interactive"
+        call = {"arguments": {}, "_meta": META}
+        pending = _call(base, 1, name, call)[-1]["result"]
+        resume = {
+            **call,
+            "requestState": pending["requestState"],
+            "inputResponses": {
+                "name": {"action": "accept", "content": {"name": "Alice"}}
+            },
+        }
+        assert _call(base, 2, name, resume)[-1]["error"]["code"] == -32601
+        assert _call(base, 3, name, resume)[-1]["error"]["code"] == -32602
+        assert (
+            _call(base, 4, "effect_count", call)[-1]["result"]["content"][0]["text"]
+            == "0"
+        )
+        assert (
+            _call(base, 5, name, resume)[-1]["result"]["content"][0]["text"] == "Alice"
+        )
+        assert "error" in _call(base, 6, name, resume)[-1]
+        assert (
+            _call(base, 7, "effect_count", call)[-1]["result"]["content"][0]["text"]
+            == "1"
+        )

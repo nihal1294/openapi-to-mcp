@@ -206,6 +206,14 @@ export class OpenApiMcpServer {
     return catalog.authorize ? await catalog.authorize('tool', name, getRequestCallerContext()) : true;
   }
 
+  private assertDynamicToolCurrent(catalog: Catalog, name: string, revision: string): void {
+    const current = this.dynamicTools(catalog);
+    if (current.revision !== revision || !current.tools.some(item => item.tool.name === name)) {
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Dynamic tools changed; retry the request.');
+    }
+    assertToolAllowed(name);
+  }
+
   private setupRequestHandlers(catalog: Catalog): void {
     if (process.env.MCP_PROTOCOL_LOGGING === 'true') {
       this.server.setRequestHandler('logging/setLevel', async (request) => {
@@ -249,20 +257,22 @@ export class OpenApiMcpServer {
           assertToolAllowed(toolName);
           ctx.mcpReq.signal.throwIfAborted();
           if (customTool) {
+            if (dynamicTool) {
+              // Reject stale or denied calls before consuming a single-use continuation.
+              if (!await this.dynamicToolAllowed(catalog, toolName)) {
+                throw new ProtocolError(ProtocolErrorCode.MethodNotFound, `Tool '${toolName}' not found.`);
+              }
+              this.assertDynamicToolCurrent(catalog, toolName, snapshot.revision);
+              ctx.mcpReq.signal.throwIfAborted();
+            }
             const interaction = await createInteractionContext(ctx, {
               ...customTool.interactions, toolName, args, legacyCapabilities: this.server.getClientCapabilities(),
               legacyLogLevel: this.legacyLogLevel,
             });
             try {
               if (dynamicTool) {
-                if (!await this.dynamicToolAllowed(catalog, toolName)) {
-                  throw new ProtocolError(ProtocolErrorCode.MethodNotFound, `Tool '${toolName}' not found.`);
-                }
-                const current = this.dynamicTools(catalog);
-                if (current.revision !== snapshot.revision || !current.tools.some(item => item.tool.name === toolName)) {
-                  throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Dynamic tools changed; retry the request.');
-                }
-                assertToolAllowed(toolName);
+                // A custom continuation provider may yield while loading state.
+                this.assertDynamicToolCurrent(catalog, toolName, snapshot.revision);
                 ctx.mcpReq.signal.throwIfAborted();
               }
               const result = await customTool.handler(args, interaction.context);
