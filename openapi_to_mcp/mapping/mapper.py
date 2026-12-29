@@ -20,13 +20,13 @@ from openapi_to_mcp.common.spec_compatibility import (
 )
 from openapi_to_mcp.mapping.annotations import derive_tool_annotations
 from openapi_to_mcp.mapping.output_schema import extract_output_schema
+from openapi_to_mcp.mapping.request_media import normalize_request_media
 from openapi_to_mcp.mapping.security import (
     operation_security,
     operation_security_schemes,
 )
 from openapi_to_mcp.mapping.tool_description import build_tool_description
 from openapi_to_mcp.mapping.tool_examples import (
-    add_media_example,
     add_parameter_example,
     build_input_examples,
 )
@@ -469,7 +469,7 @@ class Mapper:
             )
         return processed_params
 
-    def _process_request_body(  # noqa: C901
+    def _process_request_body(
         self,
         request_body_maybe_ref: dict[str, Any] | None,
         input_schema: dict[str, Any],
@@ -488,67 +488,24 @@ class Mapper:
         if not isinstance(request_body_maybe_ref, dict):
             return None
 
-        request_body = request_body_maybe_ref
-        if "$ref" in request_body:
-            request_body = resolve_local(self.spec, request_body)
-            if not isinstance(request_body, dict):
-                return None
-
-        processed_request_body: dict[str, Any] | None = None
-        content = request_body.get("content", {})
-        if not isinstance(content, dict):
+        try:
+            result = normalize_request_media(
+                self.spec, request_body_maybe_ref, registry=registry
+            )
+        except ValueError as error:
+            raise MappingError(f"Invalid requestBody: {error}") from error
+        if result is None:
             return None
-
-        primary_content_type: str | None = None
-        body_schema_openapi: dict[str, Any] | bool | None = None
-        primary_media: dict[str, Any] | None = None
-
-        if "application/json" in content and isinstance(
-            content["application/json"], dict
-        ):
-            primary_content_type = "application/json"
-            primary_media = resolve_local(self.spec, content["application/json"])
-            body_schema_openapi = primary_media.get("schema")
-        elif content:
-            first_type = next(iter(content))
-            if isinstance(content[first_type], dict):
-                primary_content_type = first_type
-                primary_media = resolve_local(self.spec, content[first_type])
-                body_schema_openapi = primary_media.get("schema")
-                logger.info(
-                    "Using '%s' as primary content type for request body (application/json not found).",
-                    primary_content_type,
-                )
-
-        if primary_content_type and isinstance(body_schema_openapi, (bool, dict)):
-            body_schema_json = (
-                registry.convert(body_schema_openapi)
-                if registry is not None
-                else openapi_schema_to_json_schema(
-                    body_schema_openapi, self.spec, raise_on_error=True
-                )
-            )
-            if isinstance(primary_media, dict):
-                add_media_example(primary_media, body_schema_json, self._resolve_ref)
-            input_schema["properties"]["requestBody"] = body_schema_json
-            if request_body.get("required", False):
-                input_schema["required"].append("requestBody")
-            processed_request_body = {
-                "required": request_body.get("required", False),
-                "content_type": primary_content_type,
-                **(
-                    {"form": normalize_form_media(self.spec, primary_media)}
-                    if primary_content_type == "application/x-www-form-urlencoded"
-                    else {}
-                ),
-            }
-        elif request_body.get("required", False):
+        schema, metadata = result
+        if schema is None and metadata.get("required"):
             logger.warning(
-                "Required requestBody defined but no valid schema found under 'content'. Input schema may be incomplete."
+                "Required requestBody defined but no valid schema found under content."
             )
-            processed_request_body = {"required": True, "content_type": None}
-
-        return processed_request_body
+        if schema is not None:
+            input_schema["properties"]["requestBody"] = schema
+            if metadata["required"]:
+                input_schema["required"].append("requestBody")
+        return metadata
 
     def _extract_operation_tags(self, operation: dict[str, Any]) -> list[str]:
         """Return the operation tags as a normalized string list."""

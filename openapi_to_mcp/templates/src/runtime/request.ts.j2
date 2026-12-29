@@ -1,5 +1,6 @@
 import axios, { type AxiosInstance } from 'axios';
 
+import { encodeRequestMedia } from './request_media.js';
 import { resolveAuthForTool } from './auth.js';
 import { MAX_RESPONSE_BYTES, TARGET_API_AUTH_HEADER, TARGET_API_BASE_URL, TOOL_TIMEOUT_MS } from './config.js';
 import { admitResponseBody, resolveResponseByteLimit } from './response_body.js';
@@ -61,10 +62,13 @@ export function buildRequestContext(
   requestContext.sensitiveQueryNames = authNames.query;
   applyDefaultAuthHeader(requestContext.headers);
   applyCookieHeader(requestContext.headers, requestContext.cookies);
-  requestContext.requestData = applyRequestBody(tool, args, requestContext.headers);
-  requestContext.wireData = requestContext.requestData;
-  if (tool.requestBody?.form && requestContext.requestData !== undefined) {
-    requestContext.wireData = serializeForm(requestContext.requestData, tool.requestBody.form).wire;
+  if (tool.requestBody && args.requestBody !== undefined && !(args.requestBody === null && tool.requestBody.form)) {
+    const body = encodeRequestMedia(args.requestBody, tool.requestBody);
+    requestContext.headers['Content-Type'] = body.contentType;
+    requestContext.requestData = args.requestBody;
+    requestContext.wireData = body.data;
+  } else if (tool.requestBody?.required) {
+    throw createToolExecutionError('missing_required_request_body', 'validation', false, 'Missing required requestBody');
   }
   return requestContext;
 }
@@ -108,6 +112,7 @@ export async function executeHttpRequest(
       },
       headers: requestContext.headers,
       data: requestContext.wireData,
+      transformRequest: [(data: unknown) => data],
       signal: abortController.signal,
       adapter: (config) => adapter(config).catch((error: unknown) => {
         // Axios may replace an adapter failure with cancellation during dispatch.
@@ -281,20 +286,4 @@ function applyCookieHeader(
     .map(([key, value]) => `${key}=${value}`)
     .join('; ');
   headers.Cookie = headers.Cookie ? `${headers.Cookie}; ${cookieHeader}` : cookieHeader;
-}
-
-function applyRequestBody(
-  tool: ToolRuntimeMetadata,
-  args: Record<string, unknown>,
-  headers: Record<string, string>
-): unknown {
-  const requestBodyInfo = tool.requestBody;
-  if (requestBodyInfo && args.requestBody !== undefined && args.requestBody !== null) {
-    headers['Content-Type'] = requestBodyInfo.content_type || 'application/json';
-    return args.requestBody;
-  }
-  if (requestBodyInfo?.required) {
-    throw createToolExecutionError('missing_required_request_body', 'validation', false, 'Missing required requestBody');
-  }
-  return undefined;
 }

@@ -1,5 +1,6 @@
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import type { FormMetadata } from './form_media.js';
+import type { RequestBodyMetadata } from './request_media.js';
 
 export type ParameterLocation = 'path' | 'query' | 'querystring' | 'header' | 'cookie';
 
@@ -12,12 +13,6 @@ export interface ToolParameterMetadata {
   allow_reserved?: boolean | null;
   content_type?: string;
   form?: FormMetadata | null;
-}
-
-export interface RequestBodyMetadata {
-  required: boolean;
-  content_type: string | null;
-  form?: FormMetadata;
 }
 
 export interface SecuritySchemeDefinition {

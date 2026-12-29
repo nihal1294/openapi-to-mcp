@@ -137,10 +137,11 @@ def _field(spec: dict[str, Any], schema: object, encoding: object) -> dict[str, 
     if kind == "array":
         item = resolve_local(spec, schema.get("items"), form_schema_mode="value")
         item_kind = schema_kind(item)
-        if item_kind not in ("string", "number", "integer", "boolean") or _is_binary(
-            item
-        ):
-            raise FormMediaError("Form arrays require primitive items.")
+        supported_items = ("string", "number", "integer", "boolean", "object")
+        if item_kind not in supported_items or _is_binary(item):
+            raise FormMediaError("Form arrays require primitive or JSON object items.")
+        if item_kind == "object" and style:
+            raise FormMediaError("Styled form arrays require primitive items.")
     if style and encoding.get("style", "form") != "form":
         raise FormMediaError("Only form style is supported.")
     object_fields: dict[str, object] | None = None
@@ -173,11 +174,16 @@ def _field(spec: dict[str, Any], schema: object, encoding: object) -> dict[str, 
                     "Styled object additional properties must be primitive."
                 )
     content_type = encoding.get(
-        "contentType", "application/json" if kind == "object" else "text/plain"
+        "contentType",
+        "application/json"
+        if kind == "object" or item_kind == "object"
+        else "text/plain",
     )
     if not style and (
         content_type not in ("application/json", "text/plain")
-        or (content_type == "text/plain" and kind == "object")
+        or (
+            content_type == "text/plain" and (kind == "object" or item_kind == "object")
+        )
     ):
         raise FormMediaError("Unsupported form field contentType.")
     explode = encoding.get("explode", True)
@@ -214,8 +220,11 @@ def _composed_scalar_matches(kind: str, value: object) -> bool:
 def _check_composed_field(spec: dict[str, Any], value: object) -> None:  # noqa: C901, PLR0912
     field = resolve_local(spec, value, form_schema_mode="composed")
     kind = field.get("type")
+    if kind in ("object", "array"):
+        _field(spec, value, {})
+        return
     if kind not in ("string", "integer", "number", "boolean"):
-        raise FormMediaError("Composed form fields need explicit scalar types.")
+        raise FormMediaError("Composed form fields need explicit supported types.")
     common = {
         "type",
         "title",

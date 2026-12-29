@@ -64,12 +64,14 @@ export function serializeForm(value: unknown, metadata: FormMetadata): { wire: s
     if (fieldValue === undefined || fieldValue === null) continue;
     const escape = field.mode === 'style' ? componentEscape : formEscape;
     const scalar = (item: unknown): string => {
+      if (field.contentType === 'application/json' && field.mode === 'content') return json(item);
       if (!primitive(item)) invalid();
-      return field.contentType === 'application/json' && field.mode === 'content' ? json(item) : String(item);
+      return String(item);
     };
     if (field.kind === 'array') {
       if (!Array.isArray(fieldValue)) invalid();
       const values = fieldValue.map((item) => {
+        if (field.itemKind === 'object' && (!item || typeof item !== 'object' || Array.isArray(item))) invalid();
         if ((field.itemKind === 'string' && typeof item !== 'string') || (field.itemKind === 'boolean' && typeof item !== 'boolean') || ((field.itemKind === 'number' || field.itemKind === 'integer') && typeof item !== 'number') || (field.itemKind === 'integer' && !Number.isInteger(item))) invalid();
         return escape(scalar(item));
       });

@@ -7,7 +7,7 @@ The name is an input label and is not added to the query. JSON and text are
 percent-encoded once; an empty query need not retain a trailing `?`.
 
 Form request bodies and whole-query forms accept declared primitive fields,
-primitive arrays, and JSON-valued objects. A supported `additionalProperties`
+primitive arrays, repeated JSON object items, and JSON-valued objects. A supported `additionalProperties`
 schema can describe other fields; otherwise unknown fields fail. Null and
 undefined fields and empty arrays are omitted; empty strings emit `name=`.
 An optional top-level null is omitted, and a required top-level null is missing.
@@ -20,10 +20,10 @@ present, form style takes precedence and uses component escaping; flat objects
 can expand into separate names or use comma-separated tokens. OpenAPI 3.0 and
 3.1 form-style arrays with `explode: false` use comma-separated items. OpenAPI
 3.2 applies the encoding to each array item and repeats the field name.
-Nested styled values, nested Encoding Objects, binary fields, multipart bodies,
+Nested styled values, nested Encoding Objects, binary form fields,
 other styles, and `allowReserved: true` are unsupported. A top-level form can
 use a nonempty `allOf` of explicitly typed object branches with disjoint,
-explicitly typed primitive scalar properties and branch-local required lists.
+explicitly typed properties and branch-local required lists. JSON-valued arrays and objects may appear within these branches.
 Pure local references are supported. This subset allows scalar enum, const,
 string length and pattern, and numeric minimum, maximum and multipleOf
 constraints, plus ordinary field annotations. Object closure, additional
@@ -61,5 +61,6 @@ encoding. Content-mode objects use JSON such as
 or use comma-separated tokens. With `style: form, explode: false`, OpenAPI
 3.0/3.1 arrays emit `tags=a,b`; OpenAPI 3.2 applies these settings per item
 and emits `tags=a&tags=b`. Verify each affected endpoint's wire
-expectations before replacing generated servers. Ordinary query parameters and
-JSON/text request bodies retain their previous behavior.
+expectations before replacing generated servers. For query escaping and repeated keys, see
+the parameter serialization guidance. For multipart bodies
+and the explicit content type selector, see [request media](request-media.md).

@@ -1,4 +1,5 @@
-import { CACHE_MAX_ENTRIES, CACHE_TTL_MS } from './config.js';
+import { createHash } from 'node:crypto';
+import { CACHE_MAX_ENTRIES, CACHE_TTL_MS, TARGET_API_BASE_URL } from './config.js';
 import type { ToolRuntimeMetadata } from './generated.js';
 import { isSafeMethod, type RequestContext } from './request.js';
 import { serializeQueryEntries } from './query.js';
@@ -23,20 +24,32 @@ export function buildCacheKey(
   args: Record<string, unknown>,
   tool: ToolRuntimeMetadata,
   request: RequestContext
-): string {
-  const logicalKey = JSON.stringify([getRequestCallerContext().identity, toolName, stableSerialize(args)]);
-  if (!request.wholeQueryType && !tool.requestBody?.form) return logicalKey;
+): string | null {
+  // Multipart boundaries are random and part ordering is significant.
+  if (Object.entries(request.headers).some(([name, value]) =>
+    name.toLowerCase() === 'content-type' && value.trim().toLowerCase().startsWith('multipart/')
+  )) return null;
   const headers = Object.fromEntries(
-    Object.entries(request.headers).filter(([name]) => name !== 'X-Request-Id')
+    Object.entries(request.headers).filter(([name]) => name.toLowerCase() !== 'x-request-id')
   );
-  return JSON.stringify([
-    logicalKey,
+  const body = Buffer.isBuffer(request.wireData)
+    ? ['bytes', request.wireData.toString('base64')]
+    : ['value', request.wireData];
+  // Cache keys must not retain caller identities, body values, or credentials.
+  const material = JSON.stringify([
+    getRequestCallerContext().identity,
+    toolName,
+    tool.method,
+    TARGET_API_BASE_URL,
+    stableSerialize(args),
+    request.targetPath,
+    request.wholeQueryType,
     request.wholeQuery,
-    tool.requestBody?.form ? request.wireData : null,
     serializeQueryEntries(request.queryEntries),
     stableSerialize(headers),
-    stableSerialize(request.cookies),
+    body,
   ]);
+  return createHash('sha256').update(material).digest('hex');
 }
 
 export class ToolResponseCache {

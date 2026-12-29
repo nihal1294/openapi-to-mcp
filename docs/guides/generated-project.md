@@ -45,7 +45,9 @@ The modern HTTP transport creates a protocol server per request and shares one
 process-local executor across those requests. Its concurrency, rate, retry and
 circuit-breaker budgets are shared; cache entries are separated by caller identity.
 Legacy HTTP executor state remains per session, and stdio executor state remains
-per connection. Identity headers must be set by a trusted intermediary when used
+per connection. Cache identity reflects the serialized request and credentials,
+but stores only a digest of that identity. Requests with multipart bodies bypass
+the response cache. Identity headers must be set by a trusted intermediary when used
 for access control or cache isolation. Restarting the process clears this state.
 
 SSE generation is intentionally gone; Streamable HTTP may still return an SSE
