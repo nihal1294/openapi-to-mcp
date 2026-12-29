@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 **Form serialization migration:** Earlier generated servers used Axios's implicit form serializer, which could emit names such as `tags[]` and `object[key]`. Declared form encoding now uses repeated array names or comma-separated items and serializes content-mode objects as JSON. Check affected endpoints before regenerating; see the [migration guide](https://nihal1294.github.io/openapi-to-mcp/guides/form-serialization/#migration).
 
+## [0.18.0](https://github.com/nihal1294/openapi-to-mcp/compare/v0.17.0...v0.18.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* select request formats and deliver typed MCP responses ([#196](https://github.com/nihal1294/openapi-to-mcp/issues/196))
+* honor parameter encoding and operation server settings ([#195](https://github.com/nihal1294/openapi-to-mcp/issues/195))
+
+### Features
+
+* configure MCP catalogs and revisioned tool lists ([#198](https://github.com/nihal1294/openapi-to-mcp/issues/198)) ([6834019](https://github.com/nihal1294/openapi-to-mcp/commit/68340199b1dcf703c5bce1803039bcf7d843231d))
+* honor parameter encoding and operation server settings ([#195](https://github.com/nihal1294/openapi-to-mcp/issues/195)) ([b746568](https://github.com/nihal1294/openapi-to-mcp/commit/b746568610747538be8cc3655a2536e9535dab85))
+* preserve tuple constraints and recursive input schemas ([#193](https://github.com/nihal1294/openapi-to-mcp/issues/193)) ([a8b0940](https://github.com/nihal1294/openapi-to-mcp/commit/a8b094001eccbf2d51f8ad4475a37710964741f5))
+* resolve bounded local OpenAPI document references ([#194](https://github.com/nihal1294/openapi-to-mcp/issues/194)) ([11bdf4a](https://github.com/nihal1294/openapi-to-mcp/commit/11bdf4a8c0abf0d94ee6a729ca8707823a24d918))
+* select request formats and deliver typed MCP responses ([#196](https://github.com/nihal1294/openapi-to-mcp/issues/196)) ([8907115](https://github.com/nihal1294/openapi-to-mcp/commit/89071153efcdc7a5f28244bbb8fcb7761b0102e5))
+* support interactive MCP tools and catalog subscriptions ([#199](https://github.com/nihal1294/openapi-to-mcp/issues/199)) ([b42ee09](https://github.com/nihal1294/openapi-to-mcp/commit/b42ee096e1cf2e50c32661b1f1edaf84df217c3b))
+
 ## [0.17.0](https://github.com/nihal1294/openapi-to-mcp/compare/v0.16.1...v0.17.0) (2026-12-29)
 
 
