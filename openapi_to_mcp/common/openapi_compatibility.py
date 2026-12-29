@@ -297,6 +297,7 @@ def _parameter_finding(
 ) -> OpenAPIFinding | None:
     from openapi_to_mcp.common.exceptions import MappingError  # noqa: PLC0415
     from openapi_to_mcp.mapping.parameters import validate_parameter  # noqa: PLC0415
+    from openapi_to_mcp.schema.converter import openapi_schema_to_json_schema  # noqa: PLC0415
 
     if parameter_ref.invalid_ref or parameter_ref.invalid_array_ref:
         return None
@@ -314,6 +315,11 @@ def _parameter_finding(
         if isinstance(schema, dict) and "$ref" in schema:
             resolved["schema"] = resolve_local_schema(spec, schema)
         validate_parameter(resolved, openapi_version=spec.get("openapi"))
+        if "content" not in resolved and isinstance(schema, (dict, bool)):
+            converted = openapi_schema_to_json_schema(schema, spec)
+            validate_parameter(
+                {**resolved, "schema": converted}, openapi_version=spec.get("openapi")
+            )
     except (MappingError, ValueError) as exc:
         return OpenAPIFinding("parameter", parameter_ref.location, str(exc))
     return None

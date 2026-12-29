@@ -461,12 +461,6 @@ class Mapper:
                 param_schema_openapi, self.spec, raise_on_error=True
             )
 
-            if "swagger" not in self.spec and not media_type:
-                validate_parameter(
-                    {**param, "schema": param_schema_json},
-                    openapi_version=self.spec.get("openapi"),
-                )
-
             if "description" in param:
                 param_schema_json["description"] = param["description"]
             add_parameter_example(param, param_schema_json, self._resolve_ref)
@@ -643,12 +637,17 @@ class Mapper:
         }
         from openapi_to_mcp.mapping.tool_headers import apply_tool_headers  # noqa: PLC0415
 
-        apply_tool_headers(
-            input_schema,
-            operation.get("x-mcp-headers"),
-            processed_params,
-            security_schemes,
-        )
+        try:
+            apply_tool_headers(
+                input_schema,
+                operation.get("x-mcp-headers"),
+                processed_params,
+                security_schemes,
+            )
+        except MappingError:
+            selected, _ = selection_decision(tool_definition, self.policy_config)
+            if selected:
+                raise
         annotations = derive_tool_annotations(method)
         if annotations:
             tool_definition["annotations"] = annotations
