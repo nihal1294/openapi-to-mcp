@@ -44,7 +44,9 @@ The modern HTTP transport creates a protocol server per request and shares one
 process-local executor across those requests. Its concurrency, rate, retry and
 circuit-breaker budgets are shared; cache entries are separated by caller identity.
 Legacy HTTP executor state remains per session, and stdio executor state remains
-per connection. Identity headers must be set by a trusted intermediary when used
+per connection. Cache identity reflects the serialized request and credentials,
+but stores only a digest of that identity. Requests with multipart bodies bypass
+the response cache. Identity headers must be set by a trusted intermediary when used
 for access control or cache isolation. Restarting the process clears this state.
 
 SSE generation is intentionally gone; Streamable HTTP may still return an SSE
@@ -100,8 +102,14 @@ references are omitted. In OpenAPI 3.0 directly required `writeOnly` properties
 are optional in responses. Ambiguous composed cases remain omitted. In 3.1
 and 3.2 the annotation does not change `required`. HEAD responses have no body.
 
-The tool still returns successful responses as text and includes structured
-content for JSON objects.
+Modern MCP clients receive native JSON arrays, scalars and nulls in
+`structuredContent`. Legacy clients receive the text fallback for these shapes.
+A generated tool that advertises an object contract rejects an incompatible
+upstream shape. With default validation the generated server also checks its
+advertised schema before caching a successful result.
+
+For byte limits, XML, media selection, upload formats and stream profiles see
+[request media](request-media.md) and [response media](response-media.md).
 
 Input schemas retain JSON Schema `const`, `enum`, and scalar constraints for
 nullable type arrays. Boolean schemas are preserved as `{}` or `{"not": {}}`.

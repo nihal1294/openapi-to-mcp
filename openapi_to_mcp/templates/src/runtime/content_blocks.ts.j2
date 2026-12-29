@@ -1,0 +1,121 @@
+/** Constructors for application-owned MCP tool content. */
+import { specTypeSchemas } from '@modelcontextprotocol/server';
+import type { Annotations, AudioContent, ContentBlock, EmbeddedResource, ImageContent, ResourceLink, TextContent } from '@modelcontextprotocol/server';
+
+const MAX_BYTES = 1024 * 1024;
+const MAX_METADATA_BYTES = 16 * 1024;
+
+export interface ContentOptions {
+  annotations?: Annotations;
+  meta?: Record<string, unknown>;
+}
+
+export interface ResourceLinkOptions extends ContentOptions {
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface EmbeddedResourceOptions extends ContentOptions {
+  uri: string;
+  mimeType?: string;
+  resourceMeta?: Record<string, unknown>;
+}
+
+function textWithinLimit(value: string, limit = MAX_BYTES): string {
+  if (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') > limit) {
+    throw new TypeError('Content exceeds its byte limit or is not text.');
+  }
+  return value;
+}
+
+function absoluteUri(value: string): string {
+  textWithinLimit(value, 4096);
+  try {
+    const parsed = new URL(value);
+    if (!parsed.protocol || /[\u0000-\u0020\u007f]/.test(value)) throw new Error();
+  } catch {
+    throw new TypeError('Resource URI must be an absolute URI.');
+  }
+  return value;
+}
+
+function mime(value: string): string {
+  if (typeof value !== 'string' || value.length > 255 || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(value)) {
+    throw new TypeError('Invalid media type.');
+  }
+  return value;
+}
+
+function jsonMetadata(value: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Metadata must be an object.');
+  try {
+    const encoded = JSON.stringify(value, (_key, item: unknown) => {
+      if (item === undefined || typeof item === 'function' || typeof item === 'symbol' || typeof item === 'bigint' || (typeof item === 'number' && !Number.isFinite(item))) throw new TypeError();
+      return item;
+    });
+    if (!encoded || Buffer.byteLength(encoded, 'utf8') > MAX_METADATA_BYTES) throw new TypeError();
+    return JSON.parse(encoded) as Record<string, unknown>;
+  } catch {
+    throw new TypeError('Metadata must be bounded JSON.');
+  }
+}
+
+function options(value: ContentOptions): Record<string, unknown> {
+  let annotations: Record<string, unknown> | undefined;
+  if (value.annotations !== undefined) {
+    const result = specTypeSchemas.Annotations['~standard'].validate(value.annotations);
+    if (result.issues !== undefined) throw new TypeError('Invalid content annotations.');
+    annotations = jsonMetadata(result.value as Record<string, unknown>);
+  }
+  return {
+    ...(annotations === undefined ? {} : { annotations }),
+    ...(value.meta === undefined ? {} : { _meta: jsonMetadata(value.meta) }),
+  };
+}
+
+function checked<T extends ContentBlock>(value: unknown): T {
+  const result = specTypeSchemas.ContentBlock['~standard'].validate(value);
+  if (result.issues !== undefined) throw new TypeError('Invalid MCP content block.');
+  return result.value as T;
+}
+
+function bytes(value: Uint8Array): string {
+  if (!(value instanceof Uint8Array) || value.byteLength > MAX_BYTES) throw new TypeError('Content bytes exceed their limit.');
+  return Buffer.from(value).toString('base64');
+}
+
+export function textContent(text: string, config: ContentOptions = {}): TextContent {
+  return checked<TextContent>({ type: 'text', text: textWithinLimit(text), ...options(config) });
+}
+
+export function imageContent(data: Uint8Array, mimeType: string, config: ContentOptions = {}): ImageContent {
+  if (!mime(mimeType).toLowerCase().startsWith('image/')) throw new TypeError('Image content requires an image media type.');
+  return checked<ImageContent>({ type: 'image', data: bytes(data), mimeType, ...options(config) });
+}
+
+export function audioContent(data: Uint8Array, mimeType: string, config: ContentOptions = {}): AudioContent {
+  if (!mime(mimeType).toLowerCase().startsWith('audio/')) throw new TypeError('Audio content requires an audio media type.');
+  return checked<AudioContent>({ type: 'audio', data: bytes(data), mimeType, ...options(config) });
+}
+
+export function resourceLink(config: ResourceLinkOptions): ResourceLink {
+  const { uri, name, title, description, mimeType, size } = config;
+  if (!textWithinLimit(name, 4096)) throw new TypeError('Resource name must not be empty.');
+  if (title !== undefined) textWithinLimit(title, 4096);
+  if (description !== undefined) textWithinLimit(description, MAX_METADATA_BYTES);
+  if (size !== undefined && (!Number.isSafeInteger(size) || size < 0)) throw new TypeError('Invalid resource size.');
+  return checked<ResourceLink>({ type: 'resource_link', uri: absoluteUri(uri), name, ...(title === undefined ? {} : { title }), ...(description === undefined ? {} : { description }), ...(mimeType === undefined ? {} : { mimeType: mime(mimeType) }), ...(size === undefined ? {} : { size }), ...options(config) });
+}
+
+export function embeddedTextResource(text: string, config: EmbeddedResourceOptions): EmbeddedResource {
+  return checked<EmbeddedResource>({ type: 'resource', resource: { uri: absoluteUri(config.uri), text: textWithinLimit(text), ...(config.mimeType === undefined ? {} : { mimeType: mime(config.mimeType) }), ...(config.resourceMeta === undefined ? {} : { _meta: jsonMetadata(config.resourceMeta) }) }, ...options(config) });
+}
+
+export function embeddedBlobResource(data: Uint8Array, config: EmbeddedResourceOptions): EmbeddedResource {
+  return checked<EmbeddedResource>({ type: 'resource', resource: { uri: absoluteUri(config.uri), blob: bytes(data), ...(config.mimeType === undefined ? {} : { mimeType: mime(config.mimeType) }), ...(config.resourceMeta === undefined ? {} : { _meta: jsonMetadata(config.resourceMeta) }) }, ...options(config) });
+}

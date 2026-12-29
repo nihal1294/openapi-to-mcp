@@ -3,6 +3,7 @@ import {
   ProtocolError,
   ProtocolErrorCode,
   Server,
+  PROTOCOL_VERSION_META_KEY,
 } from '@modelcontextprotocol/server';
 import * as console from 'console';
 
@@ -20,6 +21,7 @@ import { buildToolErrorResult, ToolExecutionError } from './runtime/errors.js';
 import { ToolExecutor } from './runtime/executor.js';
 {% if telemetry == 'opentelemetry' %}import { shutdownTelemetry, traceTool } from './runtime/telemetry.js';
 {% endif %}
+import { withResponseMode } from './runtime/request_context.js';
 import { createRequestId, logEvent } from './runtime/observability.js';
 import {
   assertToolAllowed,
@@ -199,7 +201,9 @@ export class OpenApiMcpServer {
           );
         }
 {% if telemetry == 'opentelemetry' %}        return traceTool(toolName, !customTool, async () => {
-{% endif %}        assertToolArgumentBounds(args);
+{% endif %}        const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
+        return withResponseMode(envelope?.[PROTOCOL_VERSION_META_KEY] === '2026-07-28', async () => {
+        assertToolArgumentBounds(args);
         try {
           assertToolAllowed(toolName);
           ctx.mcpReq.signal.throwIfAborted();
@@ -227,6 +231,7 @@ export class OpenApiMcpServer {
           }
           return this.handleDeniedTool(toolName, error);
         }
+        });
 {% if telemetry == 'opentelemetry' %}        });
 {% endif %}
       }

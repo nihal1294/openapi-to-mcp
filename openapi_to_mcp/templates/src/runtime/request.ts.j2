@@ -1,5 +1,6 @@
 import axios, { type AxiosInstance } from 'axios';
 
+import { encodeRequestMedia } from './request_media.js';
 import { resolveAuthForTool } from './auth.js';
 import { MAX_RESPONSE_BYTES, TARGET_API_AUTH_HEADER, TARGET_API_BASE_URL, TOOL_TIMEOUT_MS } from './config.js';
 import { admitResponseBody, resolveResponseByteLimit } from './response_body.js';
@@ -32,6 +33,7 @@ export interface RequestContext {
 
 export interface UpstreamResponse {
   cacheHit?: boolean;
+  headers?: Record<string, unknown>;
   contentType: unknown;
   errorCode?: string;
   errorSource?: string;
@@ -65,10 +67,13 @@ export function buildRequestContext(
   if (ordered?.length) applyCookieHeader(requestContext.headers, Object.create(null), ordered);
   applyDefaultAuthHeader(requestContext.headers);
   applyCookieHeader(requestContext.headers, requestContext.cookies);
-  requestContext.requestData = applyRequestBody(tool, args, requestContext.headers);
-  requestContext.wireData = requestContext.requestData;
-  if (tool.requestBody?.form && requestContext.requestData !== undefined) {
-    requestContext.wireData = serializeForm(requestContext.requestData, tool.requestBody.form).wire;
+  if (tool.requestBody && args.requestBody !== undefined && !(args.requestBody === null && tool.requestBody.form)) {
+    const body = encodeRequestMedia(args.requestBody, tool.requestBody);
+    requestContext.headers['Content-Type'] = body.contentType;
+    requestContext.requestData = args.requestBody;
+    requestContext.wireData = body.data;
+  } else if (tool.requestBody?.required) {
+    throw createToolExecutionError('missing_required_request_body', 'validation', false, 'Missing required requestBody');
   }
   return requestContext;
 }
@@ -106,6 +111,7 @@ export async function executeHttpRequest(
     }
     const adapter = axios.getAdapter(axiosInstance.defaults.adapter);
     const limit = resolveResponseByteLimit(MAX_RESPONSE_BYTES, tool.execution?.maxResponseBytes);
+    const stream = limit > 0 || Boolean(tool.responses?.length);
     const response = await axiosInstance.request({
       method: tool.method,
       baseURL: selectBaseURL(tool),
@@ -118,6 +124,7 @@ export async function executeHttpRequest(
       },
       headers: requestContext.headers,
       data: requestContext.wireData,
+      transformRequest: [(data: unknown) => data],
       signal: abortController.signal,
       adapter: (config) => adapter(config).catch((error: unknown) => {
         // Axios may replace an adapter failure with cancellation during dispatch.
@@ -128,14 +135,15 @@ export async function executeHttpRequest(
         }
         throw error;
       }),
-      validateStatus: limit > 0 ? () => true : (status) => status >= 200 && status < 300,
-      ...(limit > 0 ? { responseType: 'stream' as const, transformResponse: [(data: unknown) => data] } : {}),
+      validateStatus: stream ? () => true : (status) => status >= 200 && status < 300,
+      ...(stream ? { responseType: 'stream' as const, transformResponse: [(data: unknown) => data] } : {}),
     });
-    const admitted = limit > 0 ? await admitResponseBody(response, limit, axiosInstance) : response;
+    const admitted = stream ? await admitResponseBody(response, limit, axiosInstance, tool.responses) : response;
     return {
       responseData: admitted.data,
       contentType: admitted.headers['content-type'],
       status: admitted.status,
+      headers: tool.responseHeaders?.length ? { ...admitted.headers } : undefined,
     };
   } catch (error) {
     // Preserve an already determined upstream error; only classify abort errors
@@ -170,6 +178,8 @@ function applyParameterValues(
   let wholeQueryNames: string[] = [];
   let wholeQueryType: string | null = null;
 
+  const accept = [...new Set((tool.responses ?? []).map(item => item.mediaType).filter(type => /^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/.test(type)))];
+  if (accept.length) headers.Accept = accept.join(', ');
   for (const parameter of tool.parameters || []) {
     const paramValue = args[parameter.name];
     if (parameter.in === 'querystring') {
@@ -299,20 +309,4 @@ function applyCookieHeader(
     .map(([key, value]) => `${key}=${value}`)
     .join('; ');
   headers.Cookie = headers.Cookie ? `${headers.Cookie}; ${cookieHeader}` : cookieHeader;
-}
-
-function applyRequestBody(
-  tool: ToolRuntimeMetadata,
-  args: Record<string, unknown>,
-  headers: Record<string, string>
-): unknown {
-  const requestBodyInfo = tool.requestBody;
-  if (requestBodyInfo && args.requestBody !== undefined && args.requestBody !== null) {
-    headers['Content-Type'] = requestBodyInfo.content_type || 'application/json';
-    return args.requestBody;
-  }
-  if (requestBodyInfo?.required) {
-    throw createToolExecutionError('missing_required_request_body', 'validation', false, 'Missing required requestBody');
-  }
-  return undefined;
 }

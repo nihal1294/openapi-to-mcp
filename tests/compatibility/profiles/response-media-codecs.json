@@ -1,0 +1,44 @@
+[
+  {
+    "key": "oas-response-media-example",
+    "source": "https://spec.openapis.org/oas/v3.2.1.html#media-type-object",
+    "revision": "3.2.1",
+    "role": "generator",
+    "scope": "bounded XML, image and sequential media response examples including malformed data",
+    "component": "schema mapper",
+    "requirement_level": "media type and itemSchema fields; bounded example",
+    "applicability": "applicable",
+    "reason": "OpenAPI 3.2.1 response with declared media type.",
+    "nodes": [
+      "tests/integration/test_response_media_wire.py::test_response_media_wire"
+    ]
+  },
+  {
+    "key": "mcp-modern-json-and-stream-example",
+    "source": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#tool-result",
+    "revision": "2026-07-28",
+    "role": "generated server",
+    "scope": "modern structured JSON values and bounded SSE and JSON sequence responses on stdio and HTTP",
+    "component": "generated TypeScript server",
+    "requirement_level": "structuredContent and content; bounded example",
+    "applicability": "applicable",
+    "reason": "Modern protocol and a declared finite upstream response.",
+    "nodes": [
+      "tests/integration/test_modern_response_wire.py::test_modern_response_wire"
+    ]
+  },
+  {
+    "key": "mcp-content-constructors-sdk-example",
+    "source": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#tool-result",
+    "revision": "2026-07-28",
+    "role": "generated server",
+    "scope": "content constructors for text, image, audio, links and embedded resources pass public SDK schema validation",
+    "component": "generated TypeScript server",
+    "requirement_level": "content block fields and annotations; SDK validation example",
+    "applicability": "applicable",
+    "reason": "Application uses generated content constructors; no wire exchange is asserted.",
+    "nodes": [
+      "tests/integration/test_content_blocks_sdk.py::test_content_blocks_public_sdk"
+    ]
+  }
+]

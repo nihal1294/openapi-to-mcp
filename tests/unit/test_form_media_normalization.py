@@ -137,7 +137,7 @@ def test_explicit_false_selects_style_and_ignores_content_type() -> None:
     assert field["contentType"] is None
 
 
-def test_json_preference_ignores_unselected_unsupported_body() -> None:
+def test_multiple_representations_require_an_explicit_choice() -> None:
     spec = {
         "openapi": "3.2.1",
         "paths": {
@@ -155,9 +155,15 @@ def test_json_preference_ignores_unselected_unsupported_body() -> None:
             }
         },
     }
-    body = Mapper(spec).map_tools()[0]["_original_request_body"]
-    assert body["content_type"] == "application/json"
-    assert "form" not in body
+    tool = Mapper(spec).map_tools()[0]
+    body = tool["_original_request_body"]
+    assert body["content_type"] is None
+    assert body["selection"]
+    assert set(body["variants"]) == {"application/json", "multipart/form-data"}
+    options = tool["inputSchema"]["properties"]["requestBody"]["oneOf"]
+    assert {item["properties"]["contentType"]["const"] for item in options} == set(
+        body["variants"]
+    )
 
 
 @pytest.mark.parametrize("conflict", ["duplicate", "query", "name", "body"])

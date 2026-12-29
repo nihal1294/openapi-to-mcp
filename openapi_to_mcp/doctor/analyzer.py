@@ -137,7 +137,7 @@ class DoctorAnalyzer:
             if not isinstance(candidate_name, str):
                 original_names.append(None)
                 continue
-            if openapi_operation_findings(self.spec, operation_ref):
+            if openapi_operation_findings(self.spec, operation_ref, for_doctor=True):
                 # OpenAPI compatibility is checked before name allocation.
                 original_names.append(candidate_name)
                 continue

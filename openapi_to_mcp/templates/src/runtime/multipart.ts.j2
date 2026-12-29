@@ -1,0 +1,160 @@
+import { randomBytes } from 'node:crypto';
+import { createToolExecutionError } from './errors.js';
+
+interface PartField {
+  kind: 'binary' | 'encoded' | 'string' | 'integer' | 'number' | 'boolean' | 'object';
+  contentType: string;
+  headers: Record<string, string>;
+  nullable?: boolean;
+}
+interface NestedField { kind: 'nested'; contentType: string; headers: Record<string, string>; prefix: PartField[]; item: PartField | null }
+type Field = PartField | NestedField;
+export interface MultipartMetadata {
+  fields: Record<string, Field | { kind: 'array'; item: Field }>;
+  maxBytes: number;
+}
+
+function invalid(): never {
+  throw createToolExecutionError('invalid_multipart_value', 'validation', false, 'Invalid or oversized multipart value.');
+}
+function plain(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function safeQuoted(value: string): boolean {
+  return value.length > 0 && value.length <= 255 && /^[\x20-\x21\x23-\x2e\x30-\x5b\x5d-\x7e]+$/.test(value);
+}
+function json(value: unknown): string {
+  const visit = (v: unknown, seen: Set<object>): void => {
+    if (v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) return;
+    if (typeof v !== 'object' || v === undefined || seen.has(v)) invalid();
+    seen.add(v);
+    for (const item of Object.values(v)) visit(item, seen);
+    seen.delete(v);
+  };
+  visit(value, new Set());
+  return JSON.stringify(value);
+}
+function encodedBytes(value: unknown, maximum: number): Buffer {
+  if (typeof value !== 'string' || value.length > 4 * Math.ceil(maximum / 3) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value) || Buffer.from(value, 'base64').toString('base64') !== value) invalid();
+  return Buffer.from(value);
+}
+
+function mediaEssence(value: string): string {
+  return (value.split(';', 1)[0] ?? '').trim().toLowerCase();
+}
+function safeMediaType(value: string): boolean {
+  return /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:[ ]*;[ ]*[!#$%&'*+.^_`|~0-9A-Za-z-]+[ ]*=[ ]*(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[\x20\x21\x23-\x5b\x5d-\x7e]|\\[\x20-\x7e])*"))*[ ]*$/.test(value);
+}
+export function encodeMultipart(value: unknown, metadata: MultipartMetadata, mediaType: string): { data: Buffer; contentType: string } {
+  if (!plain(value) || mediaType.toLowerCase() !== 'multipart/form-data' || !Number.isSafeInteger(metadata.maxBytes) || metadata.maxBytes <= 0) invalid();
+  const boundary = `mcp-${randomBytes(24).toString('hex')}`;
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  const append = (part: string | Buffer): void => {
+    const data = typeof part === 'string' ? Buffer.from(part, 'utf8') : part;
+    bytes += data.length;
+    if (bytes > metadata.maxBytes + 65536) invalid();
+    chunks.push(data);
+  };
+  let payloadBytes = 0;
+  const nestedData = (field: NestedField, value: unknown): { data: Buffer; contentType: string } => {
+    if (!Array.isArray(value)) invalid();
+    const nestedBoundary = `mcp-${randomBytes(24).toString('hex')}`;
+    const parts: Buffer[] = [];
+    let nestedBytes = 0;
+    for (let i = 0; i < value.length; i++) {
+      const child = field.prefix[i] ?? field.item;
+      if (!child) invalid();
+      const item = value[i];
+      let data: Buffer;
+      let disposition = '';
+      if (item === null) {
+        if (!child.nullable || mediaEssence(child.contentType) !== 'application/json') invalid();
+        data = Buffer.from('null');
+      } else if (child.kind === 'binary') {
+        if (!plain(item) || Object.keys(item).some((key) => key !== 'base64' && key !== 'filename') || typeof item.base64 !== 'string') invalid();
+        if (item.base64.length > 4 * Math.ceil(metadata.maxBytes / 3) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(item.base64)) invalid();
+        data = Buffer.from(item.base64, 'base64');
+        if (data.toString('base64') !== item.base64) invalid();
+        if (item.filename !== undefined) {
+          if (typeof item.filename !== 'string' || !safeQuoted(item.filename) || item.filename === '.' || item.filename === '..') invalid();
+          disposition = `Content-Disposition: attachment; filename="${item.filename}"\r\n`;
+        }
+      } else if (child.kind === 'encoded') {
+        data = encodedBytes(item, metadata.maxBytes);
+      } else if (child.kind === 'object') {
+        if (!plain(item)) invalid();
+        data = Buffer.from(json(item));
+      } else {
+        if (child.kind === 'string' && typeof item !== 'string') invalid();
+        if (child.kind === 'boolean' && typeof item !== 'boolean') invalid();
+        if ((child.kind === 'number' || child.kind === 'integer') && (typeof item !== 'number' || !Number.isFinite(item))) invalid();
+        if (child.kind === 'integer' && !Number.isInteger(item)) invalid();
+        data = Buffer.from(mediaEssence(child.contentType) === 'application/json' ? JSON.stringify(item) : String(item));
+      }
+      if (data.length > metadata.maxBytes || data.includes(Buffer.from(`\r\n--${nestedBoundary}`))) invalid();
+      if (!safeMediaType(child.contentType)) invalid();
+      let headers = `--${nestedBoundary}\r\n${disposition}Content-Type: ${child.contentType}\r\n`;
+      for (const [name, val] of Object.entries(child.headers)) headers += `${name}: ${val}\r\n`;
+      const prefix = Buffer.from(`${headers}\r\n`);
+      nestedBytes += prefix.length + data.length + 2;
+      if (nestedBytes > metadata.maxBytes) invalid();
+      parts.push(prefix, data, Buffer.from('\r\n'));
+    }
+    parts.push(Buffer.from(`--${nestedBoundary}--\r\n`));
+    const data = Buffer.concat(parts);
+    if (data.length > metadata.maxBytes) invalid();
+    return { data, contentType: `${field.contentType}; boundary=${nestedBoundary}` };
+  };
+  const emit = (name: string, field: Field, item: unknown): void => {
+    if (!safeQuoted(name) || !safeMediaType(field.contentType)) invalid();
+    let data: Buffer;
+    let filename = '';
+    let contentType = field.contentType;
+    if (field.kind === 'nested') {
+      const nested = nestedData(field, item);
+      data = nested.data;
+      contentType = nested.contentType;
+    } else if (item === null) {
+      if (!field.nullable || mediaEssence(field.contentType) !== 'application/json') invalid();
+      data = Buffer.from('null');
+    } else if (field.kind === 'binary') {
+      if (!plain(item) || Object.keys(item).some((key) => key !== 'base64' && key !== 'filename') || typeof item.base64 !== 'string') invalid();
+      if (item.base64.length > 4 * Math.ceil(metadata.maxBytes / 3) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(item.base64)) invalid();
+      data = Buffer.from(item.base64, 'base64');
+      if (data.toString('base64') !== item.base64) invalid();
+      if (item.filename !== undefined) {
+        if (typeof item.filename !== 'string' || !safeQuoted(item.filename) || item.filename === '.' || item.filename === '..') invalid();
+        filename = `; filename="${item.filename}"`;
+      }
+    } else if (field.kind === 'encoded') {
+      data = encodedBytes(item, metadata.maxBytes);
+    } else if (field.kind === 'object') {
+      if (!plain(item)) invalid();
+      data = Buffer.from(json(item));
+    } else {
+      if ((field.kind === 'string' && typeof item !== 'string') || (field.kind === 'boolean' && typeof item !== 'boolean') || ((field.kind === 'number' || field.kind === 'integer') && (typeof item !== 'number' || !Number.isFinite(item))) || (field.kind === 'integer' && !Number.isInteger(item))) invalid();
+      data = Buffer.from(mediaEssence(field.contentType) === 'application/json' ? JSON.stringify(item) : String(item));
+    }
+    payloadBytes += data.length;
+    if (payloadBytes > metadata.maxBytes || data.includes(Buffer.from(`\r\n--${boundary}`))) invalid();
+    append(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"${filename}\r\nContent-Type: ${contentType}\r\n`);
+    for (const [header, headerValue] of Object.entries(field.headers)) {
+      if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(header) || ['content-type', 'content-disposition', 'content-length', 'transfer-encoding'].includes(header.toLowerCase()) || !/^[\x20-\x7e]*$/.test(headerValue)) invalid();
+      append(`${header}: ${headerValue}\r\n`);
+    }
+    append('\r\n');
+    append(data);
+    append('\r\n');
+  };
+  for (const [name, part] of Object.entries(value)) {
+    const field = Object.hasOwn(metadata.fields, name) ? metadata.fields[name] : undefined;
+    if (!field) invalid();
+    if (field.kind === 'array') {
+      if (!Array.isArray(part)) invalid();
+      for (const item of part) emit(name, field.item, item);
+    } else emit(name, field, part);
+  }
+  append(`--${boundary}--\r\n`);
+  return { data: Buffer.concat(chunks), contentType: `${mediaType}; boundary=${boundary}` };
+}

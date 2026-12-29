@@ -17,6 +17,7 @@ import {
 import { throwIfCancelled } from './errors.js';
 import type { ToolRuntimeMetadata } from './generated.js';
 import { ConcurrencyLimiter } from './limiter.js';
+import { usesModernResponse } from './request_context.js';
 import { createRequestId } from './observability.js';
 import { resolveRateLimitPerMinute, ToolRateLimiter } from './rate_limit.js';
 import { executeWithResilience } from './resilience.js';
@@ -58,6 +59,7 @@ export class ToolExecutor {
     const context: ExecutionContext = {
       requestId: createRequestId(),
       startedAt: Date.now(),
+      modern: usesModernResponse(),
       toolName,
       tool,
     };

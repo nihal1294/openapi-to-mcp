@@ -19,7 +19,7 @@ def report_openapi_compatibility(
     """Add one diagnostic for each unsupported OpenAPI construct."""
     seen = set()
     for operation_ref in operations:
-        for finding in openapi_operation_findings(spec, operation_ref):
+        for finding in openapi_operation_findings(spec, operation_ref, for_doctor=True):
             if finding in seen:
                 continue
             seen.add(finding)

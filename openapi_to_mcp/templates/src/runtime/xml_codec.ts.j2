@@ -1,0 +1,186 @@
+import { DOMImplementation, DOMParser, XMLSerializer, onWarningStopParsing } from '@xmldom/xmldom';
+import type { Document, Element, Node } from '@xmldom/xmldom';
+
+export interface XmlMetadata {
+  kind: 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean';
+  node: 'element' | 'attribute' | 'text' | 'cdata' | 'none';
+  name: string | null;
+  namespace: string | null;
+  prefix: string | null;
+  properties?: Record<string, XmlMetadata>;
+  items?: XmlMetadata;
+}
+
+const MAX_BYTES = 1_000_000;
+const MAX_NODES = 10_000;
+const MAX_DEPTH = 64;
+const XMLNS = 'http://www.w3.org/2000/xmlns/';
+function invalid(): never { throw new Error('Invalid or unsupported XML value.'); }
+function qname(meta: XmlMetadata): string {
+  if (!meta.name) invalid();
+  return meta.prefix ? `${meta.prefix}:${meta.name}` : meta.name;
+}
+function lexical(value: unknown, meta: XmlMetadata): string {
+  if (meta.kind === 'string' && typeof value === 'string' && !/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/u.test(value)) return value;
+  if (meta.kind === 'boolean' && typeof value === 'boolean') return String(value);
+  if ((meta.kind === 'number' || meta.kind === 'integer') && typeof value === 'number' && Number.isFinite(value) && (meta.kind !== 'integer' || Number.isSafeInteger(value))) return String(value);
+  return invalid();
+}
+function typed(value: string, meta: XmlMetadata): unknown {
+  if (meta.kind === 'string') return value;
+  if (meta.kind === 'boolean') {
+    if (value === 'true' || value === '1') return true;
+    if (value === 'false' || value === '0') return false;
+    return invalid();
+  }
+  if ((meta.kind === 'number' || meta.kind === 'integer') && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) {
+    const result = Number(value);
+    if (Number.isFinite(result) && (meta.kind !== 'integer' || Number.isSafeInteger(result))) return result;
+  }
+  return invalid();
+}
+function childElements(element: Element): Element[] {
+  const result: Element[] = [];
+  for (let i = 0; i < element.childNodes.length; i++) {
+    const child = element.childNodes.item(i);
+    if (child && child.nodeType === 1) result.push(child as Element);
+  }
+  return result;
+}
+function matches(element: Element, meta: XmlMetadata): boolean {
+  return element.localName === meta.name && (element.namespaceURI || null) === meta.namespace;
+}
+
+export function encodeXml(value: unknown, metadata: XmlMetadata): string {
+  let count = 0;
+  let scalarBytes = 0;
+  const scalar = (item: unknown, meta: XmlMetadata): string => {
+    const value = lexical(item, meta);
+    scalarBytes += Buffer.byteLength(value, 'utf8');
+    if (scalarBytes > MAX_BYTES) invalid();
+    return value;
+  };
+  const document = new DOMImplementation().createDocument(null, '', null);
+  const emit = (parent: Node, item: unknown, meta: XmlMetadata, depth: number, defaultNamespace: string | null): void => {
+    if (++count > MAX_NODES || depth > MAX_DEPTH) invalid();
+    if (meta.kind === 'array') {
+      if (!Array.isArray(item) || !meta.items || (meta.node === 'none' && item.length === 0)) invalid();
+      let holder = parent;
+      let childNamespace = defaultNamespace;
+      if (meta.node === 'element') {
+        holder = document.createElementNS(meta.namespace, qname(meta));
+        if (!meta.prefix) {
+          if (!meta.namespace && defaultNamespace) (holder as Element).setAttribute('xmlns', '');
+          childNamespace = meta.namespace;
+        }
+        parent.appendChild(holder);
+      }
+      for (const entry of item) emit(holder, entry, meta.items, depth + 1, childNamespace);
+      return;
+    }
+    if (meta.node === 'attribute') {
+      (parent as Element).setAttributeNS(meta.namespace, qname(meta), scalar(item, meta));
+      return;
+    }
+    if (meta.node === 'text' || meta.node === 'cdata') {
+      const text = scalar(item, meta);
+      if (meta.node === 'cdata' && (text.includes(']]>') || text.includes('\r'))) invalid();
+      if (meta.node === 'text' && text === '') invalid();
+      parent.appendChild(meta.node === 'text' ? document.createTextNode(text) : document.createCDATASection(text));
+      return;
+    }
+    if (meta.node !== 'element') invalid();
+    const element = document.createElementNS(meta.namespace, qname(meta));
+    if (!meta.prefix && !meta.namespace && defaultNamespace) element.setAttribute('xmlns', '');
+    parent.appendChild(element);
+    const childNamespace = meta.prefix ? defaultNamespace : meta.namespace;
+    if (meta.kind !== 'object') {
+      element.appendChild(document.createTextNode(scalar(item, meta)));
+      return;
+    }
+    if (!item || typeof item !== 'object' || Array.isArray(item) || !meta.properties) invalid();
+    for (const [key, entry] of Object.entries(item)) {
+      if (!Object.hasOwn(meta.properties, key)) invalid();
+      const child = meta.properties[key];
+      if (!child) invalid();
+      emit(element, entry, child, depth + 1, childNamespace);
+    }
+  };
+  emit(document, value, metadata, 0, null);
+  const wire = new XMLSerializer().serializeToString(document).replace(/\r/g, '&#13;');
+  if (Buffer.byteLength(wire, 'utf8') > MAX_BYTES) invalid();
+  return wire;
+}
+
+export function decodeXml(wire: string, metadata: XmlMetadata): unknown {
+  if (Buffer.byteLength(wire, 'utf8') > MAX_BYTES || /<!DOCTYPE\b/i.test(wire) || /^\uFEFF?<\?xml\s+version\s*=\s*['\"]1\.1['\"]/i.test(wire)) invalid();
+  const document = new DOMParser({ onError: onWarningStopParsing, normalizeLineEndings: (source) => source.replace(/\r\n?/g, '\n') }).parseFromString(wire, 'application/xml');
+  const root = document.documentElement;
+  if (!root || !matches(root, metadata)) invalid();
+  let count = 0;
+  const inspect = (node: Node, depth: number): void => {
+    if (++count > MAX_NODES || depth > MAX_DEPTH) invalid();
+    for (let i = 0; i < node.childNodes.length; i++) {
+      const child = node.childNodes.item(i);
+      if (child) inspect(child, depth + 1);
+    }
+  };
+  inspect(document, 0);
+  const read = (element: Element, meta: XmlMetadata): unknown => {
+    const children = childElements(element);
+    if (meta.kind === 'array') {
+      if (Array.from({ length: element.attributes.length }, (_, i) => element.attributes.item(i)).some(attr => attr && attr.namespaceURI !== XMLNS)) invalid();
+      for (let i = 0; i < element.childNodes.length; i++) {
+        const child = element.childNodes.item(i);
+        if (child && (child.nodeType === 3 || child.nodeType === 4) && child.nodeValue?.trim()) invalid();
+      }
+      if (!meta.items || children.some(child => !matches(child, meta.items!))) invalid();
+      return children.map(child => read(child, meta.items!));
+    }
+    if (meta.kind !== 'object') {
+      if (children.length || Array.from({ length: element.attributes.length }, (_, i) => element.attributes.item(i)).some(attr => attr && attr.namespaceURI !== XMLNS)) invalid();
+      return typed(element.textContent || '', meta);
+    }
+    if (!meta.properties) invalid();
+    const output: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    const used = new Set<Element>();
+    const usedAttributes = new Set<Node>();
+    let textField = false;
+    for (const [key, field] of Object.entries(meta.properties)) {
+      if (field.node === 'attribute') {
+        const attr = element.getAttributeNodeNS(field.namespace, field.name!);
+        if (attr) { output[key] = typed(attr.value, field); usedAttributes.add(attr); }
+      } else if (field.node === 'text' || field.node === 'cdata') {
+        textField = true;
+        let data = '';
+        let found = false;
+        for (let i = 0; i < element.childNodes.length; i++) {
+          const child = element.childNodes.item(i);
+          if (child && child.nodeType === (field.node === 'text' ? 3 : 4)) { data += child.nodeValue || ''; found = true; }
+          else if (child && (child.nodeType === 3 || child.nodeType === 4) && child.nodeValue?.trim()) invalid();
+        }
+        if (found) output[key] = typed(data, field);
+      } else {
+        const target = field.kind === 'array' && field.node === 'none' ? field.items : field;
+        if (!target) invalid();
+        const matching = children.filter(child => matches(child, target));
+        for (const child of matching) used.add(child);
+        if (field.kind === 'array' && field.node === 'none') {
+          if (matching.length) output[key] = matching.map(child => read(child, target));
+        } else if (matching.length === 1 && matching[0]) output[key] = read(matching[0], field);
+        else if (matching.length > 1) invalid();
+      }
+    }
+    if (used.size !== children.length) invalid();
+    for (let i = 0; i < element.attributes.length; i++) {
+      const attr = element.attributes.item(i);
+      if (attr && attr.namespaceURI !== XMLNS && !usedAttributes.has(attr)) invalid();
+    }
+    if (!textField) for (let i = 0; i < element.childNodes.length; i++) {
+      const child = element.childNodes.item(i);
+      if (child && (child.nodeType === 3 || child.nodeType === 4) && child.nodeValue?.trim()) invalid();
+    }
+    return output;
+  };
+  return read(root, metadata);
+}

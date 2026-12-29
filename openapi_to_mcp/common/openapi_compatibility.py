@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
+from openapi_to_mcp.common.exceptions import SchemaError
 from openapi_to_mcp.common.form_media import (
     FormMediaError,
     normalize_form_media,
@@ -40,7 +41,7 @@ _INVALID_ARRAY_REF = object()
 
 
 def openapi_operation_findings(  # noqa: C901, PLR0912, PLR0915
-    spec: dict[str, Any], operation_ref: OperationRef
+    spec: dict[str, Any], operation_ref: OperationRef, *, for_doctor: bool = False
 ) -> list[OpenAPIFinding]:
     """Return unsupported OpenAPI constructs reachable from one operation."""
     findings: list[OpenAPIFinding] = []
@@ -156,28 +157,32 @@ def openapi_operation_findings(  # noqa: C901, PLR0912, PLR0915
                 findings.append(finding)
     body = operation_ref.operation.get("requestBody")
     if body is not None:
-        try:
-            body = resolve_local(spec, body)
-            content = body.get("content", {})
-            if isinstance(content, dict) and content:
-                selected = (
-                    "application/json"
-                    if isinstance(content.get("application/json"), dict)
-                    else next(iter(content))
-                )
-                if selected == "application/x-www-form-urlencoded":
-                    normalize_form_media(spec, content[selected])
-                elif selected not in ("application/json", "text/plain"):
-                    raise FormMediaError(  # noqa: TRY301
-                        "Selected request-body media type is unsupported."
-                    )
-        except FormMediaError as exc:
-            findings.append(
-                OpenAPIFinding(
-                    "requestBody", f"{operation_ref.location}.requestBody", str(exc)
-                )
-            )
+        finding = _request_body_finding(
+            spec, body, operation_ref.location, for_doctor=for_doctor
+        )
+        if finding is not None:
+            findings.append(finding)
     return list(dict.fromkeys(findings))
+
+
+def _request_body_finding(
+    spec: dict[str, Any], body: object, location: str, *, for_doctor: bool
+) -> OpenAPIFinding | None:
+    # Imported lazily because the mapping package also imports this module.
+    from openapi_to_mcp.mapping.request_media import normalize_request_media  # noqa: PLC0415
+    from openapi_to_mcp.schema.registry import SchemaRegistry  # noqa: PLC0415
+
+    try:
+        if not isinstance(body, dict):
+            raise ValueError("Invalid request body.")  # noqa: TRY301, TRY004
+        normalize_request_media(spec, body, registry=SchemaRegistry(spec))
+    except SchemaError as exc:
+        if not for_doctor:
+            raise
+        return OpenAPIFinding("requestBody", f"{location}.requestBody", str(exc))
+    except ValueError as exc:
+        return OpenAPIFinding("requestBody", f"{location}.requestBody", str(exc))
+    return None
 
 
 def format_openapi_finding(finding: OpenAPIFinding) -> str:

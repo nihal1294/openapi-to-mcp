@@ -1,5 +1,8 @@
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import type { FormMetadata } from './form_media.js';
+import type { ResponseMediaMetadata } from './response.js';
+import type { RequestBodyMetadata } from './request_media.js';
+export type { RequestBodyMetadata } from './request_media.js';
 
 export type ParameterLocation = 'path' | 'query' | 'querystring' | 'header' | 'cookie';
 
@@ -13,12 +16,6 @@ export interface ToolParameterMetadata {
   serialization_profile?: 'bracket-form';
   content_type?: string;
   form?: FormMetadata | null;
-}
-
-export interface RequestBodyMetadata {
-  required: boolean;
-  content_type: string | null;
-  form?: FormMetadata;
 }
 
 export interface SecuritySchemeDefinition {
@@ -48,6 +45,8 @@ export interface CustomToolDefinition {
 export interface ToolRuntimeMetadata {
   method: string;
   path: string;
+  responses?: ResponseMediaMetadata[];
+  responseHeaders?: string[];
   parameters?: ToolParameterMetadata[];
   requestBody?: RequestBodyMetadata | null;
   security?: Array<Record<string, unknown>> | null;

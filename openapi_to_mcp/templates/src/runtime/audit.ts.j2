@@ -62,7 +62,7 @@ export function emitRequestAudit(
         requestContext.sensitiveCookieNames
       )
     ),
-    requestBody: redactBodyPaths(
+    requestBody: tool.requestBody?.kind || tool.requestBody?.selection ? '[REDACTED]' : redactBodyPaths(
       requestContext.requestData,
       AUDIT_REDACT_REQUEST_BODY_PATHS
     ),
@@ -93,7 +93,7 @@ export function emitResponseAudit(
     contentType: response.contentType,
     errorCode: response.errorCode,
     errorSource: response.errorSource,
-    responseBody: redactBodyPaths(
+    responseBody: Buffer.isBuffer(response.responseData) ? '[REDACTED]' : redactBodyPaths(
       response.responseData,
       AUDIT_REDACT_RESPONSE_BODY_PATHS
     ),

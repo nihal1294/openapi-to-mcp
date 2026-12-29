@@ -1,0 +1,101 @@
+import { createToolExecutionError } from './errors.js';
+import { serializeForm, type FormMetadata } from './form_media.js';
+import { encodeMultipart, type MultipartMetadata } from './multipart.js';
+import { encodeXml, type XmlMetadata } from './xml_codec.js';
+
+export interface RequestMediaVariant {
+  kind?: 'binary' | 'multipart' | 'xml' | 'sequence';
+  sequenceFormat?: 'ndjson' | 'json-seq';
+  form?: FormMetadata;
+  multipart?: MultipartMetadata;
+  xml?: XmlMetadata;
+  maxBytes?: number;
+}
+export interface RequestBodyMetadata extends RequestMediaVariant {
+  required: boolean;
+  content_type: string | null;
+  selection?: boolean;
+  variants?: Record<string, RequestMediaVariant>;
+}
+
+function invalid(): never {
+  throw createToolExecutionError('invalid_request_media', 'validation', false, 'Invalid request body or media selection.');
+}
+function binary(value: unknown, maximum: number): Buffer {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid();
+  const item = value as Record<string, unknown>;
+  if (Object.keys(item).length !== 1 || typeof item.base64 !== 'string') invalid();
+  const encoded = item.base64;
+  if (encoded.length > Math.ceil(maximum / 3) * 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) invalid();
+  const data = Buffer.from(encoded, 'base64');
+  if (data.length > maximum || data.toString('base64') !== encoded) invalid();
+  return data;
+}
+
+const MAX_SEQUENCE_ITEMS = 1024;
+const MAX_SEQUENCE_ITEM_BYTES = 64 * 1024;
+const MAX_SEQUENCE_BYTES = 1024 * 1024;
+
+function assertJson(value: unknown, active: Set<object>, depth: number): void {
+  if (depth > 128) invalid();
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number') { if (!Number.isFinite(value)) invalid(); return; }
+  if (typeof value !== 'object' || active.has(value)) invalid();
+  active.add(value);
+  for (const nested of Array.isArray(value) ? value : Object.values(value)) assertJson(nested, active, depth + 1);
+  active.delete(value);
+}
+
+function sequence(value: unknown, format: RequestMediaVariant['sequenceFormat']): string {
+  if (!Array.isArray(value) || value.length > MAX_SEQUENCE_ITEMS || (format !== 'ndjson' && format !== 'json-seq')) invalid();
+  const parts: string[] = [];
+  let total = 0;
+  for (const item of value) {
+    assertJson(item, new Set<object>(), 0);
+    let serialized: string | undefined;
+    try { serialized = JSON.stringify(item); } catch { return invalid(); }
+    if (serialized === undefined || Buffer.byteLength(serialized, 'utf8') > MAX_SEQUENCE_ITEM_BYTES) invalid();
+    const part = `${format === 'json-seq' ? '\x1e' : ''}${serialized}\n`;
+    total += Buffer.byteLength(part, 'utf8');
+    if (total > MAX_SEQUENCE_BYTES) invalid();
+    parts.push(part);
+  }
+  return parts.join('');
+}
+
+/** Serialize the chosen body and return the exact Content-Type for the request. */
+export function encodeRequestMedia(value: unknown, body: RequestBodyMetadata): { data: unknown; contentType: string } {
+  let contentType = body.content_type;
+  let variant: RequestMediaVariant = body;
+  if (body.selection) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) invalid();
+    const selection = value as Record<string, unknown>;
+    if (Object.keys(selection).length !== 2 || typeof selection.contentType !== 'string' || !Object.hasOwn(selection, 'value')) invalid();
+    contentType = selection.contentType;
+    if (!body.variants || !Object.hasOwn(body.variants, contentType)) invalid();
+    const selected = body.variants[contentType];
+    if (!selected) invalid();
+    variant = selected;
+    value = selection.value;
+  }
+  if (!contentType) invalid();
+  if (variant.form) return { data: serializeForm(value, variant.form).wire, contentType };
+  if (variant.kind === 'sequence') return { data: sequence(value, variant.sequenceFormat), contentType };
+  if (variant.kind === 'binary') return { data: binary(value, variant.maxBytes ?? 0), contentType };
+  if (variant.kind === 'multipart') {
+    if (!variant.multipart) invalid();
+    return encodeMultipart(value, variant.multipart, contentType);
+  }
+  if (variant.kind === 'xml') {
+    if (!variant.xml) invalid();
+    return { data: encodeXml(value, variant.xml), contentType };
+  }
+  const essence = (contentType.split(';', 1)[0] ?? '').trim().toLowerCase();
+  if (essence === 'application/json' || essence.endsWith('+json')) {
+    const data = JSON.stringify(value);
+    if (data === undefined) invalid();
+    return { data, contentType };
+  }
+  if (typeof value !== 'string') invalid();
+  return { data: value, contentType };
+}

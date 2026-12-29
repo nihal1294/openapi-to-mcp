@@ -1,0 +1,58 @@
+[
+  {
+    "key": "oas-multipart-example",
+    "source": "https://spec.openapis.org/oas/v3.2.1.html#encoding-object",
+    "revision": "3.2.1",
+    "role": "generator",
+    "scope": "multipart nested parts, binary bytes, headers and repeated files captured at upstream server",
+    "component": "schema mapper",
+    "requirement_level": "encoding fields; bounded example",
+    "applicability": "applicable",
+    "reason": "OpenAPI 3.2.1 multipart request with configured encoding.",
+    "nodes": [
+      "tests/integration/test_multipart_wire.py::test_multipart_on_wire"
+    ]
+  },
+  {
+    "key": "oas-request-media-example",
+    "source": "https://spec.openapis.org/oas/v3.2.0.html#media-type-object",
+    "revision": "3.2.0",
+    "role": "generator",
+    "scope": "selected JSON, text, binary, XML and form requests and invalid selection captured at upstream server",
+    "component": "schema mapper",
+    "requirement_level": "media type fields; bounded example",
+    "applicability": "applicable",
+    "reason": "OpenAPI 3.2.0 request with explicit media selection.",
+    "nodes": [
+      "tests/integration/test_request_media_selection_wire.py::test_request_media_selection_wire"
+    ]
+  },
+  {
+    "key": "oas-recursive-multipart-wire",
+    "source": "https://spec.openapis.org/oas/v3.1.0.html#encoding-object",
+    "revision": "3.1.0",
+    "role": "generator",
+    "scope": "recursive JSON-valued multipart field rejects invalid values before dispatch",
+    "component": "schema mapper",
+    "requirement_level": "multipart encoding with recursive schema; bounded example",
+    "applicability": "applicable",
+    "reason": "OpenAPI 3.1.0 multipart request and runtime validation.",
+    "nodes": [
+      "tests/integration/test_schema_2020_multipart_recursive_wire.py::test_recursive_multipart_json_field_is_validated"
+    ]
+  },
+  {
+    "key": "oas-sequential-request-wire",
+    "source": "https://spec.openapis.org/oas/v3.2.0.html#media-type-object",
+    "revision": "3.2.0",
+    "role": "generator",
+    "scope": "bounded NDJSON and JSON sequences with and without input validation",
+    "component": "schema mapper",
+    "requirement_level": "itemSchema and finite JSON sequence framing",
+    "applicability": "applicable",
+    "reason": "A declared sequential request media type with an item schema.",
+    "nodes": [
+      "tests/integration/test_request_sequence_wire.py::test_finite_sequence_wire"
+    ]
+  }
+]

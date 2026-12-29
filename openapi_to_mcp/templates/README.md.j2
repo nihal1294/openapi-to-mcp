@@ -129,6 +129,13 @@ The generated npm manifest uses a scoped override to keep nodemon's glob matcher
 on a patched minimatch release. Preserve that override when updating development
 dependencies until nodemon's own dependency range includes the fix.
 
+## Selecting request formats
+
+For a tool with multiple request formats, send a `requestBody` object with
+`contentType` and `value`. Single-format tools take the value directly.
+Binary inputs use canonical base64. The HTTP transport accepts up to 1 MiB for
+the complete request, including JSON and base64 overhead.
+
 ## Safe customization
 
 - Use `src/custom/catalog.ts` for optional resources, prompts and completions.

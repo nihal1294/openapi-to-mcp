@@ -18,11 +18,12 @@ import {
   type UpstreamResponse,
 } from './request.js';
 import { buildToolSuccessResult } from './response.js';
-import { validateToolArguments } from './validation.js';
+import { validateToolOutput, validateToolArguments } from './validation.js';
 
 export interface ExecutionContext {
   requestId: string;
   startedAt: number;
+  modern?: boolean;
   toolName: string;
   tool: ToolRuntimeMetadata;
 }
@@ -71,7 +72,8 @@ export function tryCachedResult(
   return buildToolSuccessResult(
     cached.responseData,
     cached.contentType,
-    context.requestId
+    context.requestId,
+    { status: cached.status, method: context.tool.method, responses: context.tool.responses, modern: context.modern }
   );
 }
 
@@ -91,6 +93,15 @@ export async function executeUpstream(
     signal
   );
   throwIfCancelled(signal);
+  const result = buildToolSuccessResult(
+    upstreamResponse.responseData,
+    upstreamResponse.contentType,
+    context.requestId,
+    { status: upstreamResponse.status ?? undefined, method: context.tool.method,
+      responses: context.tool.responses, modern: context.modern,
+      headers: upstreamResponse.headers, responseHeaders: context.tool.responseHeaders }
+  );
+  validateToolOutput(context.toolName, result.structuredContent);
   emitResponseAudit(
     context.toolName,
     context.tool,
@@ -107,11 +118,6 @@ export async function executeUpstream(
       cacheTtlMs
     );
   }
-  const result = buildToolSuccessResult(
-    upstreamResponse.responseData,
-    upstreamResponse.contentType,
-    context.requestId
-  );
   logEvent('info', 'tool_execution_succeeded', {
     requestId: context.requestId,
     toolName: context.toolName,

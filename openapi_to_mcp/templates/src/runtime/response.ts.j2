@@ -1,7 +1,27 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
+import type { XmlMetadata } from './xml_codec.js';
+import { decodeResponseBytes, selectResponseMedia } from './response_codec.js';
+
+export interface ResponseMediaMetadata {
+  status: string;
+  mediaType: string;
+  itemSchema?: Record<string, unknown>;
+  itemSchemaUnsupported?: boolean;
+  xml?: XmlMetadata;
+  xmlSchema?: Record<string, unknown>;
+}
+
+export interface ResponseFormatOptions {
+  status?: number;
+  method?: string;
+  responses?: ResponseMediaMetadata[];
+  modern?: boolean;
+  headers?: Record<string, unknown>;
+  responseHeaders?: string[];
+}
 
 function isJsonContentType(contentType: unknown): contentType is string {
-  return typeof contentType === 'string' && contentType.toLowerCase().includes('json');
+  return typeof contentType === 'string' && /^application\/(?:[^;\s/]+\+)?json(?:\s*;|$)/i.test(contentType.trim());
 }
 
 function isStructuredObject(value: unknown): value is Record<string, unknown> {
@@ -18,15 +38,58 @@ function formatResponseText(responseData: unknown, contentType: unknown): string
 export function buildToolSuccessResult(
   responseData: unknown,
   contentType: unknown,
-  requestId: string
+  requestId: string,
+  options: ResponseFormatOptions = {}
 ): CallToolResult {
-  const responseText = formatResponseText(responseData, contentType);
-  if (isJsonContentType(contentType) && isStructuredObject(responseData)) {
-    return {
+  const withHeaders = (result: CallToolResult): CallToolResult => {
+    const allowed = new Set(['cache-control', 'content-language', 'etag', 'last-modified', 'retry-after']);
+    const selected: Record<string, string> = Object.create(null);
+    for (const [key, value] of Object.entries(options.headers ?? {})) {
+      const name = key.toLowerCase();
+      if (allowed.has(name) && options.responseHeaders?.includes(name) && typeof value === 'string' && value.length <= 4096 && !/[\r\n]/.test(value)) selected[name] = value;
+    }
+    if (Object.keys(selected).length) result._meta = { ...result._meta, responseHeaders: selected };
+    return result;
+  };
+  if (options.method?.toUpperCase() === 'HEAD' || options.status === 204 || options.status === 205) {
+    return withHeaders({ content: [{ type: 'text', text: '' }], _meta: { requestId } });
+  }
+  let responseText: string;
+  let stream = false;
+  let structured = false;
+  if (Buffer.isBuffer(responseData)) {
+    const media = selectResponseMedia(options.responses, options.status, contentType);
+    const type = typeof contentType === 'string' ? (contentType.split(';', 1)[0] ?? '').trim().toLowerCase() : '';
+    if (media && (type.startsWith('image/') || type.startsWith('audio/'))) {
+      return withHeaders({ content: [{ type: type.startsWith('image/') ? 'image' : 'audio', data: responseData.toString('base64'), mimeType: type }], _meta: { requestId } } as CallToolResult);
+    }
+    if (media && type === 'application/octet-stream') {
+      return withHeaders({ content: [{ type: 'text', text: responseData.toString('base64') }], _meta: { requestId, responseMedia: { mimeType: type, encoding: 'base64' } } });
+    }
+    const decoded = decodeResponseBytes(responseData, media, contentType);
+    responseData = decoded.value;
+    responseText = decoded.text;
+    stream = decoded.stream;
+    structured = decoded.structured;
+  } else {
+    responseText = formatResponseText(responseData, contentType);
+    structured = isJsonContentType(contentType);
+  }
+  if (structured && isStructuredObject(responseData)) {
+    return withHeaders({
       content: [{ type: 'text', text: responseText }],
       _meta: { requestId },
       structuredContent: responseData,
-    };
+    });
   }
-  return { content: [{ type: 'text', text: responseText }], _meta: { requestId } };
+  // Modern MCP allows any JSON value. The legacy SDK type permits only objects;
+  // the modern transport sends the broader JSON-RPC result directly.
+  if (options.modern && structured && responseData !== undefined) {
+    return withHeaders({
+      content: [{ type: 'text', text: stream ? responseText : JSON.stringify(responseData) }],
+      _meta: { requestId },
+      structuredContent: responseData,
+    } as unknown as CallToolResult);
+  }
+  return withHeaders({ content: [{ type: 'text', text: responseText }], _meta: { requestId } });
 }
