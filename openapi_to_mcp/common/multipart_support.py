@@ -12,6 +12,20 @@ ASCII_MAX = 126
 MAX_BINARY_BYTES = 5 * 1024 * 1024
 _TOKEN = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 _MEDIA = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+_HEADER_SCHEMA_ANNOTATIONS = frozenset(
+    {
+        "title",
+        "description",
+        "default",
+        "example",
+        "examples",
+        "deprecated",
+        "readOnly",
+        "writeOnly",
+        "$comment",
+        "externalDocs",
+    }
+)
 
 
 class MultipartError(ValueError):
@@ -46,6 +60,7 @@ def _headers(spec: dict[str, Any], value: object) -> dict[str, str]:
             or name.lower()
             in {
                 "content-disposition",
+                "content-transfer-encoding",
                 "content-length",
                 "transfer-encoding",
             }
@@ -53,8 +68,12 @@ def _headers(spec: dict[str, Any], value: object) -> dict[str, str]:
             raise MultipartError("Unsupported part header name.")
         if any(existing.lower() == name.lower() for existing in result):
             raise MultipartError("Duplicate part header name.")
-        resolved = _resolve(spec, header)
-        schema = _resolve(spec, resolved.get("schema"))
+        resolved = _resolve_schema(spec, header)
+        if "content" in resolved:
+            raise MultipartError("Part headers require a schema, not content.")
+        schema = _resolve_schema(spec, resolved.get("schema"))
+        if set(schema) - _HEADER_SCHEMA_ANNOTATIONS - {"type", "const"}:
+            raise MultipartError("Part header schema contains unsupported assertions.")
         constant = schema.get("const")
         if (
             schema.get("type") != "string"

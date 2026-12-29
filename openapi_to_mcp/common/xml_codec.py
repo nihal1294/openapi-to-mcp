@@ -5,8 +5,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from openapi_to_mcp.common.form_media import FormMediaError, resolve_local
-from openapi_to_mcp.common.xml_layout import XmlCodecError, validate_xml_fields
+from openapi_to_mcp.common.xml_layout import (
+    XmlCodecError,
+    resolve_xml_reference,
+    validate_xml_fields,
+)
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 _KINDS = {"object", "array", "string", "integer", "number", "boolean"}
@@ -37,12 +40,9 @@ def normalize_xml_schema(spec: dict[str, Any], schema: object) -> dict[str, Any]
                 raise XmlCodecError(
                     "XML references must be local, acyclic, and have no siblings."
                 )
-            try:
-                resolved = resolve_local(spec, value)
-            except FormMediaError as exc:
-                raise XmlCodecError("XML reference could not be resolved.") from exc
-            ref_name = ref.rsplit("/", 1)[-1].replace("~1", "/").replace("~0", "~")
-            return compile_schema(resolved, ref_name, depth + 1, refs | {ref})
+            resolved, ref_name = resolve_xml_reference(spec, ref)
+            name = inferred if inferred is not None or "$ref" in resolved else ref_name
+            return compile_schema(resolved, name, depth + 1, refs | {ref})
         if any(
             key in value
             for key in (

@@ -34,6 +34,9 @@ An encoding may choose a concrete content type for a binary part. Scalar fields
 also support `style: form`, `explode`, and `allowReserved`; multipart form
 serialization sends their scalar values without URI percent-encoding. Static printable
 part headers can be specified with a string `const` in the Header Object schema.
+These literal header schemas may include annotations, but additional assertions
+are rejected. The codec reserves `Content-Transfer-Encoding` and sets it only
+when the part schema declares a supported encoding.
 Nullable scalar or object values are supported when the part uses JSON encoding;
 `null` is sent as the JSON text `null`. This also applies to repeated items and
 nested parts. Nullable array containers, raw binary values, encoded values, and
