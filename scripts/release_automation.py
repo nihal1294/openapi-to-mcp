@@ -10,7 +10,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -57,8 +56,10 @@ except ModuleNotFoundError:
 
 try:
     from scripts.release_notes import build_release_notes, extract_migration_note
+    from scripts.release_pypi import verify_pypi
 except ModuleNotFoundError:
     from release_notes import build_release_notes, extract_migration_note
+    from release_pypi import verify_pypi
 
 IMPACTS = ("none", "patch", "minor", "breaking")
 PAGE_SIZE = 100
@@ -420,19 +421,6 @@ def authorize(repository: str, sha: str, notes_output: Path | None = None) -> No
     summary(
         f"Human merge of release PR #{pr['number']} authorizes `{version}` at `{sha}`."
     )
-
-
-def verify_pypi(version: str, hashes: dict[str, str]) -> None:
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise ValueError("Invalid stable version.")
-    url = f"https://pypi.org/pypi/openapi-to-mcp-cli/{version}/json"
-    with urllib.request.urlopen(url, timeout=30) as response:
-        published = json.load(response)
-    actual = {item["filename"]: item["digests"]["sha256"] for item in published["urls"]}
-    if actual != hashes:
-        raise ValueError(
-            "PyPI distributions do not match this run's original artifacts."
-        )
 
 
 def finalize(repository: str, number: int, sha: str, version: str, dist: Path) -> None:

@@ -231,9 +231,18 @@ version in `uv.lock`. An existing version tag cannot be reused.
 
 An `autorelease: pending` label means a merged release is unfinished and blocks
 another release proposal. The finalizer changes it to `autorelease: tagged` only
-after it verifies the original PyPI and GitHub release artifact hashes. If only
-that finalization step fails, retry the finalizer after it verifies the completed
-publication. Do not rerun all jobs, rebuild, reupload, retag a later commit, or
-use replacement artifacts to recover a release.
+after it verifies the original PyPI and GitHub release artifact hashes.
+
+PyPI can take time to expose a newly uploaded version. For HTTP 404, 429 and
+5xx responses, the finalizer can start up to six more metadata requests
+during a three-minute retry window. It uses exponential backoff and honors
+a longer wait requested by `Retry-After`. If that wait would exhaust the
+remaining window, verification stops.
+A successful response with missing, extra or duplicate filenames or a wrong
+SHA-256 digest fails immediately.
+
+If publication succeeded but verification failed, check that both original
+files are visible on PyPI and GitHub and match the build. Rerun only the
+`finalize-release` job. Do not rebuild, reupload, or move the tag.
 
 Code scanning is expected through GitHub default CodeQL setup, not a workflow in the repo.
