@@ -9,17 +9,17 @@ from openapi_to_mcp.common.multipart_support import (
     _MEDIA,
     MAX_BINARY_BYTES,
     MultipartError,
+    _encoded_field,
+    _field_type,
     _headers,
-    _resolve,
+    _resolve_schema,
 )
 
 
 def _field(  # noqa: C901, PLR0912, PLR0915
     spec: dict[str, Any], source: object, encoding: object, *, array_item: bool = False
 ) -> tuple[dict, dict]:
-    if isinstance(source, dict) and "$ref" in source and set(source) != {"$ref"}:
-        raise MultipartError("Multipart schema reference siblings are unsupported.")
-    schema = _resolve(spec, source)
+    schema = _resolve_schema(spec, source)
     if not isinstance(encoding, dict) or set(encoding) - {
         "contentType",
         "headers",
@@ -34,15 +34,9 @@ def _field(  # noqa: C901, PLR0912, PLR0915
         k in schema for k in ("allOf", "oneOf", "anyOf", "not", "if", "then", "else")
     ):
         raise MultipartError("Composed multipart fields are unsupported.")
-    kind = schema.get("type")
     legacy = str(spec.get("openapi", "")).startswith("3.0.")
-    encoded = schema.get("contentEncoding") == "base64" or (
-        legacy and schema.get("format") == "byte"
-    )
-    if "contentEncoding" in schema and not encoded:
-        raise MultipartError("Only base64 contentEncoding is supported.")
-    if encoded and kind != "string":
-        raise MultipartError("Encoded multipart parts require type string.")
+    kind, nullable = _field_type(schema, legacy=legacy)
+    encoded = _encoded_field(schema, kind, legacy=legacy)
     binary = kind is None or (
         legacy and kind == "string" and schema.get("format") == "binary"
     )
@@ -76,6 +70,10 @@ def _field(  # noqa: C901, PLR0912, PLR0915
         and encoding["contentType"].lower() == "multipart/mixed"
     )
     if not binary and kind == "array" and not array_item:
+        if nullable or "prefixItems" in schema:
+            raise MultipartError(
+                "Repeated multipart arrays cannot be nullable or positional."
+            )
         item_schema, item = _field(spec, schema.get("items"), encoding, array_item=True)
         if item["kind"] == "array":
             raise MultipartError("Nested multipart arrays are unsupported.")
@@ -83,6 +81,8 @@ def _field(  # noqa: C901, PLR0912, PLR0915
         projection["items"] = item_schema
         return projection, {"kind": "array", "item": item}
     if nested:
+        if nullable:
+            raise MultipartError("Nested multipart arrays cannot be nullable.")
         if not array_item or kind != "array":
             raise MultipartError("Nested multipart/mixed requires an array item.")
         prefixes = schema.get("prefixItems", [])
@@ -150,6 +150,8 @@ def _field(  # noqa: C901, PLR0912, PLR0915
         raise MultipartError(
             "Multipart scalar parts require text/plain or application/json."
         )
+    if nullable and (content_type != "application/json" or binary or encoded or styled):
+        raise MultipartError("Nullable multipart values require JSON part encoding.")
     headers = _headers(spec, encoding.get("headers", {}))
     if encoded:
         if any(name.lower() == "content-transfer-encoding" for name in headers):
@@ -190,4 +192,5 @@ def _field(  # noqa: C901, PLR0912, PLR0915
         "kind": "binary" if binary else "encoded" if encoded else kind,
         "contentType": content_type,
         "headers": headers,
+        **({"nullable": True} if nullable else {}),
     }

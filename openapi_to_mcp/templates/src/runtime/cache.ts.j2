@@ -40,7 +40,7 @@ export function buildCacheKey(
     getRequestCallerContext().identity,
     toolName,
     tool.method,
-    TARGET_API_BASE_URL,
+    TARGET_API_BASE_URL || ('server' in tool ? tool.server : undefined),
     stableSerialize(args),
     request.targetPath,
     request.wholeQueryType,

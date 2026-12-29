@@ -12,6 +12,7 @@ from openapi_to_mcp.common.multipart_support import (
     MAX_BINARY_BYTES,
     MultipartError,
     _resolve,
+    _resolve_schema,
 )
 
 
@@ -23,13 +24,19 @@ def normalize_multipart(spec: dict[str, Any], media: object) -> tuple[dict, dict
     resolved = _resolve(spec, media)
     if any(k in resolved for k in ("prefixEncoding", "itemEncoding", "itemSchema")):
         raise MultipartError("Positional multipart encoding is unsupported.")
-    schema = _resolve(spec, resolved.get("schema"))
+    schema = _resolve_schema(spec, resolved.get("schema"))
+    if (
+        str(spec.get("openapi", "")).startswith("3.0.")
+        and schema.get("nullable") is True
+    ):
+        raise MultipartError("Multipart root cannot be nullable.")
     if schema.get("type") != "object" or any(
         k in schema
         for k in (
             "allOf",
             "anyOf",
             "oneOf",
+            "not",
             "patternProperties",
             "dependentSchemas",
             "if",

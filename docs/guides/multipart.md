@@ -34,11 +34,18 @@ An encoding may choose a concrete content type for a binary part. Scalar fields
 also support `style: form`, `explode`, and `allowReserved`; multipart form
 serialization sends their scalar values without URI percent-encoding. Static printable
 part headers can be specified with a string `const` in the Header Object schema.
+Nullable scalar or object values are supported when the part uses JSON encoding;
+`null` is sent as the JSON text `null`. This also applies to repeated items and
+nested parts. Nullable array containers, raw binary values, encoded values, and
+nullable values using non-JSON or styled encodings are rejected during generation.
 
 One nested `multipart/mixed` level is supported for repeated array parts using
 `prefixItems` with `prefixEncoding`, and optional `items` with `itemEncoding`.
-Other nested and top-level positional layouts, dynamic part headers, composed
-field schemas, and undeclared fields are unsupported. Generation
+Positional constraints on an ordinary repeated field are unsupported; use the
+supported nested multipart layout for positional parts. Schema references must
+be pure references at every step, so sibling constraints are rejected instead
+of discarded. Other nested and top-level positional layouts, dynamic part headers,
+composed field schemas, and undeclared fields are unsupported. Generation
 rejects these declarations rather than emitting a request with different wire
 semantics. A request with multiple media types uses the media selector described
 in the request-body guide.

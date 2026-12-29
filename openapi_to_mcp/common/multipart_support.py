@@ -25,6 +25,14 @@ def _resolve(spec: dict[str, Any], node: object) -> dict[str, Any]:
         raise MultipartError(str(exc)) from exc
 
 
+def _resolve_schema(spec: dict[str, Any], node: object) -> dict[str, Any]:
+    """Resolve schema references only when each reference has no siblings."""
+    try:
+        return resolve_local(spec, node, form_schema_mode="composed")
+    except FormMediaError as exc:
+        raise MultipartError(f"Unsupported multipart schema reference: {exc}") from exc
+
+
 def _headers(spec: dict[str, Any], value: object) -> dict[str, str]:
     if not isinstance(value, dict):
         raise MultipartError("Invalid part headers.")
@@ -56,3 +64,31 @@ def _headers(spec: dict[str, Any], value: object) -> dict[str, str]:
             raise MultipartError("Part headers require a printable constant string.")
         result[name] = constant
     return result
+
+
+def _field_type(schema: dict[str, Any], *, legacy: bool) -> tuple[str | None, bool]:
+    kind = schema.get("type")
+    if legacy and "nullable" in schema and not isinstance(schema["nullable"], bool):
+        raise MultipartError("Invalid multipart nullable flag.")
+    nullable = legacy and schema.get("nullable") is True
+    if isinstance(kind, list):
+        if legacy or len(kind) != 2 or kind.count("null") != 1:  # noqa: PLR2004
+            raise MultipartError(
+                "Multipart fields require one supported non-null type."
+            )
+        kind = next(value for value in kind if value != "null")
+        nullable = True
+    if kind is not None and not isinstance(kind, str):
+        raise MultipartError("Invalid multipart field type.")
+    return kind, nullable
+
+
+def _encoded_field(schema: dict[str, Any], kind: str | None, *, legacy: bool) -> bool:
+    encoded = schema.get("contentEncoding") == "base64" or (
+        legacy and schema.get("format") == "byte"
+    )
+    if "contentEncoding" in schema and not encoded:
+        raise MultipartError("Only base64 contentEncoding is supported.")
+    if encoded and kind != "string":
+        raise MultipartError("Encoded multipart parts require type string.")
+    return encoded

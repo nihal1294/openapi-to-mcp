@@ -61,3 +61,38 @@ def test_unsupported_alternate_media_is_reported() -> None:
     assert len(findings) == 1
     assert findings[0].field == "requestBody"
     assert "application/unknown" in findings[0].guidance
+
+
+def test_doctor_limits_media_findings_to_selected_operations(tmp_path) -> None:
+    import json  # noqa: PLC0415
+
+    from click.testing import CliRunner  # noqa: PLC0415
+
+    from openapi_to_mcp.cli import cli  # noqa: PLC0415
+
+    spec = spec_for({"application/json": {"schema": {"type": "object"}}})
+    spec["servers"] = [{"url": "https://example.com"}]
+    spec["paths"]["/excluded"] = {
+        "post": {
+            "operationId": "excluded",
+            "requestBody": {
+                "content": {"application/unknown": {"schema": {"type": "string"}}}
+            },
+            "responses": {"200": {"description": "OK"}},
+        }
+    }
+    source = tmp_path / "openapi.json"
+    source.write_text(json.dumps(spec))
+    config = tmp_path / "mcpgen.yaml"
+    config.write_text("tools:\n  exclude:\n    operations: [POST /excluded]\n")
+    result = CliRunner().invoke(
+        cli, ["doctor", "-o", str(source), "--config", str(config), "--format", "json"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "application/unknown" not in result.output
+    all_operations = CliRunner().invoke(
+        cli, ["doctor", "-o", str(source), "--format", "json"]
+    )
+    assert all_operations.exit_code == 3, all_operations.output
+    assert "application/unknown" in all_operations.output
+    assert "paths./excluded.post.requestBody" in all_operations.output
