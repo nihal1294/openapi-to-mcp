@@ -1,0 +1,96 @@
+{% if runtime_validation == 'input' %}import Ajv2020Module from 'ajv/dist/2020.js';
+{% endif %}import { decodeXml } from './xml_codec.js';
+import { createToolExecutionError } from './errors.js';
+import type { ResponseMediaMetadata } from './response.js';
+
+const MAX_ITEM_BYTES = 64 * 1024;
+const MAX_ITEMS = 1024;
+const STREAM_TYPES = new Set(['application/x-ndjson', 'application/ndjson', 'application/json-seq', 'text/event-stream']);
+{% if runtime_validation == 'input' %}const ajv = new Ajv2020Module.default({ allErrors: true, strict: false });
+{% endif %}
+export function selectResponseMedia(entries: ResponseMediaMetadata[] | undefined, status: number | undefined, contentType: unknown): ResponseMediaMetadata | undefined {
+  if (!entries || status === undefined || typeof contentType !== 'string') return undefined;
+  const type = (contentType.split(';', 1)[0] ?? '').trim().toLowerCase();
+  const selectedStatus = entries.some((entry) => entry.status === String(status)) ? String(status)
+    : entries.some((entry) => entry.status.toLowerCase() === `${Math.floor(status / 100)}xx`) ? `${Math.floor(status / 100)}xx`
+    : 'default';
+  return entries.find((entry) => entry.status.toLowerCase() === selectedStatus.toLowerCase() && entry.mediaType === type);
+}
+
+function invalidResponse(): never {
+  throw createToolExecutionError('invalid_response_media', 'upstream', false, 'Upstream response does not match the documented response media.');
+}
+
+export function decodeResponseBytes(bytes: Buffer, media: ResponseMediaMetadata | undefined, contentType: unknown): { value: unknown; text: string; stream: boolean; structured: boolean } {
+  let text: string;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''); }
+  catch { return invalidResponse(); }
+  const type = typeof contentType === 'string' ? (contentType.split(';', 1)[0] ?? '').trim().toLowerCase() : '';
+  if (media && STREAM_TYPES.has(type) && media.itemSchemaUnsupported) return invalidResponse();
+  if (media && STREAM_TYPES.has(type) && media.itemSchema) {
+{% if runtime_validation == 'input' %}    let validate;
+    try { validate = ajv.compile(media.itemSchema); } catch { return invalidResponse(); }
+    const items: unknown[] = [];
+    const parseItem = (raw: string): unknown => {
+      if (Buffer.byteLength(raw, 'utf8') > MAX_ITEM_BYTES || items.length >= MAX_ITEMS) return invalidResponse();
+      let item: unknown;
+      try { item = JSON.parse(raw); } catch { return invalidResponse(); }
+      if (!validate(item)) return invalidResponse();
+      return item;
+    };
+    if (type === 'text/event-stream') {
+      let event = '';
+      let id = '';
+      let data: string[] = [];
+      let retry: number | undefined;
+      const lines = text.split(/\r\n|\r|\n/);
+      if (lines[lines.length - 1] === '') lines.pop();
+      for (const line of lines) {
+        if (!line) {
+          if (data.length) {
+            const payload = parseItem(data.join('\n'));
+            items.push({ data: payload, event: event || 'message', id, ...(retry === undefined ? {} : { retry }) });
+          }
+          data = [];
+          event = '';
+          continue;
+        }
+        if (line.startsWith(':')) continue;
+        const colon = line.indexOf(':');
+        const field = colon < 0 ? line : line.slice(0, colon);
+        const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '');
+        if (field === 'data') data.push(value);
+        else if (field === 'event') event = value;
+        else if (field === 'id' && !value.includes('\0')) id = value;
+        else if (field === 'retry' && /^\d+$/.test(value)) {
+          const parsed = Number(value);
+          if (Number.isSafeInteger(parsed)) retry = parsed;
+        }
+      }
+      if (data.length) return invalidResponse();
+    } else if (type === 'application/json-seq') {
+      if (text && !text.startsWith('\x1e')) return invalidResponse();
+      for (const part of text.split('\x1e').slice(1)) {
+        if (!part.endsWith('\n')) return invalidResponse();
+        items.push(parseItem(part));
+      }
+    } else {
+      for (const line of text.split(/\r?\n/)) if (line.trim()) items.push(parseItem(line));
+    }
+    return { value: items, text, stream: true, structured: true };
+{% else %}    return invalidResponse();
+{% endif %}  }
+  if (media?.xml) {
+{% if runtime_validation == 'input' %}    try {
+      if (media.xmlSchema) {
+        const value = decodeXml(text, media.xml);
+        if (ajv.compile(media.xmlSchema)(value)) return { value, text, stream: false, structured: true };
+      }
+    } catch { /* Preserve the upstream text when validation or decoding fails. */ }
+{% endif %}    return { value: text, text, stream: false, structured: false };
+  }
+  if (type === 'application/json' || type.endsWith('+json')) {
+    try { return { value: JSON.parse(text), text, stream: false, structured: true }; } catch { return invalidResponse(); }
+  }
+  return { value: text, text, stream: false, structured: false };
+}

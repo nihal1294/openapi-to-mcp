@@ -81,7 +81,11 @@ export function getCustomTools(): CustomToolDefinition[] {
         def do_GET(self) -> None:
             attempts[self.path] = attempts.get(self.path, 0) + 1
             status = 503 if "retry" in self.path and attempts[self.path] == 1 else 200
-            body = b"x" * 1000 if "large" in self.path else b'{"value":"BODY_MARKER"}'
+            body = (
+                b"x" * 1000
+                if "large" in self.path
+                else b'{"id":"1","source":"BODY_MARKER"}'
+            )
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.end_headers()

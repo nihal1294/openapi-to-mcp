@@ -120,6 +120,10 @@ Single-format operations retain direct arguments. See the
 [request media guide](docs/guides/request-media.md) for multipart, binary, XML
 and sequence limits.
 
+Modern MCP clients receive structured JSON scalars, arrays and objects with
+a text fallback for older clients. See [response media](docs/guides/response-media.md)
+for XML and bounded stream handling.
+
 ## Development
 
 For repository-local workflows, use the repo docs directly:

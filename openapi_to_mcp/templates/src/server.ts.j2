@@ -1,5 +1,6 @@
 import {
   type CallToolResult,
+  PROTOCOL_VERSION_META_KEY,
   ProtocolError,
   ProtocolErrorCode,
   Server,
@@ -171,9 +172,10 @@ export class OpenApiMcpServer {
         try {
           assertToolAllowed(toolName);
           ctx.mcpReq.signal.throwIfAborted();
+          const modern = (ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[PROTOCOL_VERSION_META_KEY] === '2026-07-28';
           const result = customTool
             ? await customTool.handler(args, { signal: ctx.mcpReq.signal })
-            : await this.executor.execute(toolName, tool!, args, ctx.mcpReq.signal);
+            : await this.executor.execute(toolName, tool!, args, ctx.mcpReq.signal, modern);
           return this.server.projectCallToolResult(result, outputSchema);
         } catch (error) {
           if (!(error instanceof ToolExecutionError)) {

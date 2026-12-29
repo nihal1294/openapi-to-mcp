@@ -1,5 +1,7 @@
 import axios, { AxiosError, type AxiosResponseHeaders, type AxiosInstance, type AxiosResponse, type AxiosResponseTransformer } from 'axios';
 import type { Readable } from 'stream';
+import { selectResponseMedia } from './response_codec.js';
+import type { ResponseMediaMetadata } from './response.js';
 import { createToolExecutionError, ToolExecutionError } from './errors.js';
 
 export function resolveResponseByteLimit(globalLimit: number, toolLimit: number | undefined): number {
@@ -7,19 +9,35 @@ export function resolveResponseByteLimit(globalLimit: number, toolLimit: number 
   return limits.length ? Math.min(...limits) : 0;
 }
 
-// Axios supplies a decompressed Node stream. Only admitted bytes reach transforms.
+// Streaming responses are consumed only as finite snapshots.
+const MAX_STREAM_BYTES = 1024 * 1024;
+const STREAM_TYPES = new Set(['application/x-ndjson', 'application/ndjson', 'application/json-seq', 'text/event-stream']);
+
+function usesBoundedCodec(entry: ResponseMediaMetadata | undefined): boolean {
+  return !!entry && (STREAM_TYPES.has(entry.mediaType) || entry.mediaType.startsWith('image/') ||
+    entry.mediaType.startsWith('audio/') || entry.mediaType === 'application/octet-stream' || !!entry.xml);
+}
+
+// Select the byte limit after the upstream status and content type are known.
+// Axios supplies a decompressed stream. Only admitted bytes reach transforms.
 export async function admitResponseBody(
   response: AxiosResponse<Readable>,
-  limit: number,
-  instance: AxiosInstance
+  configuredLimit: number,
+  instance: AxiosInstance,
+  responses?: ResponseMediaMetadata[]
 ): Promise<AxiosResponse> {
+  const contentType = response.headers['content-type'];
+  const success = response.status >= 200 && response.status < 300;
+  const media = selectResponseMedia(responses, response.status, contentType);
+  const raw = success && usesBoundedCodec(media);
+  const limit = raw ? Math.min(configuredLimit || MAX_STREAM_BYTES, MAX_STREAM_BYTES) : configuredLimit;
   const chunks: Buffer[] = [];
   let size = 0;
   try {
     for await (const chunk of response.data) {
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += bytes.length;
-      if (size > limit) {
+      if (limit > 0 && size > limit) {
         response.data.destroy();
         throw createToolExecutionError('response_too_large', 'upstream', false,
           'Upstream response exceeds configured byte limit.');
@@ -37,11 +55,27 @@ export async function admitResponseBody(
   }
   // Match the Node adapter's default UTF-8 decoding and BOM stripping, then
   // apply Axios's configured response transforms with the original responseType.
-  let data: unknown = Buffer.concat(chunks, size).toString('utf8').replace(/^\uFEFF/, '');
+  const bytes = Buffer.concat(chunks, size);
+  let data: unknown = raw ? bytes : bytes.toString('utf8').replace(/^\uFEFF/, '');
   const config = { ...response.config, responseType: undefined };
-  const transforms = instance.defaults.transformResponse ?? axios.defaults.transformResponse;
-  for (const transform of (Array.isArray(transforms) ? transforms : [transforms]) as AxiosResponseTransformer[]) {
-    if (transform) data = transform.call(config, data, response.headers as AxiosResponseHeaders, response.status);
+  const json = typeof contentType === 'string' && /^application\/(?:[^;\s/]+\+)?json(?:\s*;|$)/i.test(contentType.trim());
+  if (!raw && success && json && response.status !== 204 && response.status !== 205 &&
+      response.config.method?.toLowerCase() !== 'head' && size > 0) {
+    try {
+      data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch {
+      if (media) {
+        throw createToolExecutionError('invalid_response_media', 'upstream', false, 'Upstream response is not valid JSON.');
+      }
+      // An operation without a declared JSON contract can still return text.
+      // Never publish malformed JSON as a valid structured string.
+      response.headers['content-type'] = 'text/plain';
+    }
+  } else if (!raw && !success) {
+    const transforms = instance.defaults.transformResponse ?? axios.defaults.transformResponse;
+    for (const transform of (Array.isArray(transforms) ? transforms : [transforms]) as AxiosResponseTransformer[]) {
+      if (transform) data = transform.call(config, data, response.headers as AxiosResponseHeaders, response.status);
+    }
   }
   const admitted = { ...response, config, data } as AxiosResponse;
   if (response.status < 200 || response.status >= 300) {

@@ -53,11 +53,13 @@ export class ToolExecutor {
     toolName: string,
     tool: ToolRuntimeMetadata,
     args: Record<string, unknown>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    modern = false
   ): Promise<CallToolResult> {
     const context: ExecutionContext = {
       requestId: createRequestId(),
       startedAt: Date.now(),
+      modern,
       toolName,
       tool,
     };
