@@ -5,8 +5,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from openapi_to_mcp.common.media_charset import parse_request_media_type
 from openapi_to_mcp.common.multipart_support import (
-    _MEDIA,
     MAX_BINARY_BYTES,
     MultipartError,
     _encoded_field,
@@ -129,28 +129,30 @@ def _field(  # noqa: C901, PLR0912, PLR0915
         raise MultipartError("Nested encodings require multipart/mixed.")
     if array_item and kind == "array":
         raise MultipartError("Nested multipart arrays need multipart/mixed.")
-    default_type = (
-        "application/octet-stream"
-        if binary or encoded
-        else "application/json"
-        if kind == "object"
-        else "text/plain"
-    )
+    default_type = "application/json" if kind == "object" else "text/plain"
+    if binary or encoded:
+        default_type = "application/octet-stream"
     content_type = encoding.get("contentType", default_type)
-    if not isinstance(content_type, str) or not _MEDIA.fullmatch(content_type):
+    if not isinstance(content_type, str):
         raise MultipartError("Part content type must be a single concrete media type.")
-    if not binary and kind == "object" and content_type != "application/json":
+    try:
+        essence = parse_request_media_type(
+            content_type.strip(), utf8=not (binary or encoded)
+        )
+    except ValueError as exc:
+        raise MultipartError(f"Unsupported part content type: {exc}") from exc
+    if not binary and kind == "object" and essence != "application/json":
         raise MultipartError("Multipart objects require application/json.")
     if (
         not binary
         and not encoded
         and kind != "object"
-        and content_type not in {"text/plain", "application/json"}
+        and essence not in {"text/plain", "application/json"}
     ):
         raise MultipartError(
             "Multipart scalar parts require text/plain or application/json."
         )
-    if nullable and (content_type != "application/json" or binary or encoded or styled):
+    if nullable and (essence != "application/json" or binary or encoded or styled):
         raise MultipartError("Nullable multipart values require JSON part encoding.")
     headers = _headers(spec, encoding.get("headers", {}))
     if encoded:
@@ -190,7 +192,7 @@ def _field(  # noqa: C901, PLR0912, PLR0915
         projected = copy.deepcopy(schema)
     return projected, {
         "kind": "binary" if binary else "encoded" if encoded else kind,
-        "contentType": content_type,
+        "contentType": content_type.strip(),
         "headers": headers,
         **({"nullable": True} if nullable else {}),
     }

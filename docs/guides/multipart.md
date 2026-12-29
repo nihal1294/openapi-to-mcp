@@ -30,7 +30,9 @@ part. `contentEncoding: base64` and the OpenAPI 3.0 `format: byte` use a
 canonical base64 string as the field value and emit a `Content-Transfer-Encoding:
 base64` header. Scalar parts use `text/plain` by default and can use `application/json`, objects use
 `application/json`, and binary parts use `application/octet-stream` by default.
-An encoding may choose a concrete content type for a binary part. Scalar fields
+Text and JSON part content types may specify UTF-8 as their charset; other
+charsets are rejected. An encoding may choose a concrete content type for a binary part,
+including valid media parameters; its bytes are sent unchanged. Scalar fields
 also support `style: form`, `explode`, and `allowReserved`; multipart form
 serialization sends their scalar values without URI percent-encoding. Static printable
 part headers can be specified with a string `const` in the Header Object schema.

@@ -20,7 +20,9 @@ value must match that media type's schema. Optional request bodies may be
 omitted.
 
 Supported representations include JSON, plain text, URL-encoded forms, the
-supported XML subset and multipart forms. Raw binary bodies use an object with
+supported XML subset and multipart forms. Textual request bodies use UTF-8;
+if a charset is declared, it must be UTF-8. Malformed or duplicate charset
+parameters are rejected during generation. Raw binary content is sent unchanged. Raw binary bodies use an object with
 a `base64` field containing canonical padded base64. The decoded body is
 limited to 5 MiB. For example:
 

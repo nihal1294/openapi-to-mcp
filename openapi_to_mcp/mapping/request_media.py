@@ -6,6 +6,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from openapi_to_mcp.common.form_media import normalize_form_media, resolve_local
+from openapi_to_mcp.common.media_charset import parse_request_media_type
 from openapi_to_mcp.common.multipart import MAX_BINARY_BYTES, normalize_multipart
 from openapi_to_mcp.mapping.request_media_special import (
     _binary_schema,
@@ -102,6 +103,7 @@ def _plan_variant(  # noqa: C901, PLR0911
     ):
         raise ValueError(f"Unsupported request media type: {media_type}")
     if "itemSchema" in media:
+        parse_request_media_type(media_type, utf8=True)
         return _sequence_variant(spec, essence, media, registry)
     source = media.get("schema")
     if "schema" not in media and _implicit_binary(spec, essence):
@@ -111,6 +113,7 @@ def _plan_variant(  # noqa: C901, PLR0911
     if essence == "multipart/form-data":
         return _multipart_variant(spec, media_type, media, registry)
     if essence in {"application/xml", "text/xml"} or essence.endswith("+xml"):
+        parse_request_media_type(media_type, utf8=True)
         from openapi_to_mcp.common.xml_codec import normalize_xml_schema  # noqa: PLC0415
 
         metadata = normalize_xml_schema(spec, source)
@@ -127,7 +130,14 @@ def _plan_variant(  # noqa: C901, PLR0911
         and essence != "application/x-www-form-urlencoded"
         and _is_binary(spec, source, essence)
     ):
+        parse_request_media_type(media_type)
         return _binary_schema(), {"kind": "binary", "maxBytes": MAX_BINARY_BYTES}
+    if essence in {
+        "application/json",
+        "application/x-www-form-urlencoded",
+        "text/plain",
+    } or essence.endswith("+json"):
+        parse_request_media_type(media_type, utf8=True)
     form = (
         normalize_form_media(spec, media)
         if essence == "application/x-www-form-urlencoded"

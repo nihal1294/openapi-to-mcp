@@ -6,6 +6,8 @@ import math
 from typing import Any
 from urllib.parse import unquote
 
+from openapi_to_mcp.common.media_charset import parse_request_media_type
+
 
 class FormMediaError(ValueError):
     """An encoding cannot be represented by the form runtime."""
@@ -112,7 +114,7 @@ def _check_form_schema(schema: dict[str, Any], mode: str, *, reference: bool) ->
             )
 
 
-def _field(spec: dict[str, Any], schema: object, encoding: object) -> dict[str, Any]:  # noqa: C901, PLR0912
+def _field(spec: dict[str, Any], schema: object, encoding: object) -> dict[str, Any]:  # noqa: C901, PLR0912, PLR0915
     original_schema = schema
     schema = resolve_local(spec, schema)
     if not isinstance(encoding, dict):
@@ -179,6 +181,13 @@ def _field(spec: dict[str, Any], schema: object, encoding: object) -> dict[str, 
         if kind == "object" or item_kind == "object"
         else "text/plain",
     )
+    if not style:
+        if not isinstance(content_type, str):
+            raise FormMediaError("Invalid form field contentType.")
+        try:
+            content_type = parse_request_media_type(content_type, utf8=True)
+        except ValueError as exc:
+            raise FormMediaError(f"Unsupported form field contentType: {exc}") from exc
     if not style and (
         content_type not in ("application/json", "text/plain")
         or (

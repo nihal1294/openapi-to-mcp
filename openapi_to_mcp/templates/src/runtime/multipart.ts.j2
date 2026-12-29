@@ -39,6 +39,12 @@ function encodedBytes(value: unknown, maximum: number): Buffer {
   return Buffer.from(value);
 }
 
+function mediaEssence(value: string): string {
+  return (value.split(';', 1)[0] ?? '').trim().toLowerCase();
+}
+function safeMediaType(value: string): boolean {
+  return /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:[ ]*;[ ]*[!#$%&'*+.^_`|~0-9A-Za-z-]+[ ]*=[ ]*(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[\x20\x21\x23-\x5b\x5d-\x7e]|\\[\x20-\x7e])*"))*[ ]*$/.test(value);
+}
 export function encodeMultipart(value: unknown, metadata: MultipartMetadata, mediaType: string): { data: Buffer; contentType: string } {
   if (!plain(value) || mediaType.toLowerCase() !== 'multipart/form-data' || !Number.isSafeInteger(metadata.maxBytes) || metadata.maxBytes <= 0) invalid();
   const boundary = `mcp-${randomBytes(24).toString('hex')}`;
@@ -63,7 +69,7 @@ export function encodeMultipart(value: unknown, metadata: MultipartMetadata, med
       let data: Buffer;
       let disposition = '';
       if (item === null) {
-        if (!child.nullable || child.contentType !== 'application/json') invalid();
+        if (!child.nullable || mediaEssence(child.contentType) !== 'application/json') invalid();
         data = Buffer.from('null');
       } else if (child.kind === 'binary') {
         if (!plain(item) || Object.keys(item).some((key) => key !== 'base64' && key !== 'filename') || typeof item.base64 !== 'string') invalid();
@@ -84,9 +90,10 @@ export function encodeMultipart(value: unknown, metadata: MultipartMetadata, med
         if (child.kind === 'boolean' && typeof item !== 'boolean') invalid();
         if ((child.kind === 'number' || child.kind === 'integer') && (typeof item !== 'number' || !Number.isFinite(item))) invalid();
         if (child.kind === 'integer' && !Number.isInteger(item)) invalid();
-        data = Buffer.from(child.contentType === 'application/json' ? JSON.stringify(item) : String(item));
+        data = Buffer.from(mediaEssence(child.contentType) === 'application/json' ? JSON.stringify(item) : String(item));
       }
       if (data.length > metadata.maxBytes || data.includes(Buffer.from(`\r\n--${nestedBoundary}`))) invalid();
+      if (!safeMediaType(child.contentType)) invalid();
       let headers = `--${nestedBoundary}\r\n${disposition}Content-Type: ${child.contentType}\r\n`;
       for (const [name, val] of Object.entries(child.headers)) headers += `${name}: ${val}\r\n`;
       const prefix = Buffer.from(`${headers}\r\n`);
@@ -100,7 +107,7 @@ export function encodeMultipart(value: unknown, metadata: MultipartMetadata, med
     return { data, contentType: `${field.contentType}; boundary=${nestedBoundary}` };
   };
   const emit = (name: string, field: Field, item: unknown): void => {
-    if (!safeQuoted(name) || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(field.contentType)) invalid();
+    if (!safeQuoted(name) || !safeMediaType(field.contentType)) invalid();
     let data: Buffer;
     let filename = '';
     let contentType = field.contentType;
@@ -109,7 +116,7 @@ export function encodeMultipart(value: unknown, metadata: MultipartMetadata, med
       data = nested.data;
       contentType = nested.contentType;
     } else if (item === null) {
-      if (!field.nullable || field.contentType !== 'application/json') invalid();
+      if (!field.nullable || mediaEssence(field.contentType) !== 'application/json') invalid();
       data = Buffer.from('null');
     } else if (field.kind === 'binary') {
       if (!plain(item) || Object.keys(item).some((key) => key !== 'base64' && key !== 'filename') || typeof item.base64 !== 'string') invalid();
@@ -127,7 +134,7 @@ export function encodeMultipart(value: unknown, metadata: MultipartMetadata, med
       data = Buffer.from(json(item));
     } else {
       if ((field.kind === 'string' && typeof item !== 'string') || (field.kind === 'boolean' && typeof item !== 'boolean') || ((field.kind === 'number' || field.kind === 'integer') && (typeof item !== 'number' || !Number.isFinite(item))) || (field.kind === 'integer' && !Number.isInteger(item))) invalid();
-      data = Buffer.from(field.contentType === 'application/json' ? JSON.stringify(item) : String(item));
+      data = Buffer.from(mediaEssence(field.contentType) === 'application/json' ? JSON.stringify(item) : String(item));
     }
     payloadBytes += data.length;
     if (payloadBytes > metadata.maxBytes || data.includes(Buffer.from(`\r\n--${boundary}`))) invalid();
