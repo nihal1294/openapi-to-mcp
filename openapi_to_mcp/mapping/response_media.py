@@ -62,13 +62,13 @@ def map_response_media(  # noqa: C901, PLR0912, PLR0915
             entry: dict[str, Any] = {"status": status, "mediaType": essence}
             if essence in _STREAM_TYPES and "itemSchema" in media:
                 raw = media["itemSchema"]
-                if not isinstance(raw, dict):
+                if not isinstance(raw, (dict, bool)):
                     entry["itemSchemaUnsupported"] = True
                     result.append(entry)
                     continue
                 try:
                     check_schema_fidelity(raw, spec)
-                    if _has_unsafe_conversion(
+                    if isinstance(raw, dict) and _has_unsafe_conversion(
                         raw,
                         lambda ref: resolve_local(spec, {"$ref": ref}),
                         set(),

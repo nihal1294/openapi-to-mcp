@@ -43,6 +43,8 @@ def _spec() -> dict:
             }
         },
     }
+    media["anyItem"] = {"application/x-ndjson": {"itemSchema": True}}
+    media["noItem"] = {"application/x-ndjson": {"itemSchema": False}}
     item_schema = media["stream"]["application/x-ndjson"]["itemSchema"]
     media["sequence"] = {"application/json-seq": {"itemSchema": item_schema}}
     media["events"] = {"text/event-stream": {"itemSchema": item_schema}}
@@ -188,6 +190,8 @@ def _exercise(rpc: Callable[[str, dict], dict]) -> None:
         return rpc("tools/call", {"name": name, "arguments": {}})
 
     _check_xml_fallback(call)
+    assert not call("anyItem").get("isError", False)
+    assert call("noItem")["isError"] is True
     assert call("json")["isError"] is True
     Upstream.bad_stream_encoding = True
     try:

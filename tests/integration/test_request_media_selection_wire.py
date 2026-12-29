@@ -43,7 +43,7 @@ class Capture(BaseHTTPRequestHandler):
 def test_request_media_selection_wire(tmp_path: Path, transport: str) -> None:
     content = {
         "application/json": {"schema": {"type": "string"}},
-        "text/plain": {"schema": {"type": "string"}},
+        "text/plain": {"schema": {"type": ["string"]}},
         "application/octet-stream": {"schema": {}},
         "application/x-www-form-urlencoded": {
             "encoding": {"items": {"contentType": "application/json"}},

@@ -154,8 +154,7 @@ def _plan_variant(  # noqa: C901, PLR0911
     if essence == "application/json" or essence.endswith("+json"):
         return schema, {}
     if essence == "text/plain":
-        resolved = resolve_local(spec, source)
-        if resolved.get("type") != "string":
+        if schema.get("type") not in ("string", ["string"]):
             raise ValueError("Text request bodies require a string schema.")
         return schema, {}
     raise ValueError(f"Unsupported request media type: {media_type}")
