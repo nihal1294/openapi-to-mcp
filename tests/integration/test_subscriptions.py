@@ -64,6 +64,9 @@ const listeners = new Set<(change: { kind: 'resource'; uri: string }) => void>()
 (globalThis as { emitCatalogChange?: (change: { kind: 'resource'; uri: string }) => void }).emitCatalogChange = (change) => {
   for (const listener of listeners) listener(change);
 };
+setTimeout(() => {
+  for (const listener of listeners) listener({ kind: 'resource', uri: 'example://one' });
+}, 250);
 
 export function getCatalog(): Catalog {
   return {
@@ -177,3 +180,21 @@ if (!failed) throw Error('missing explicit publisher was accepted');
         timeout=30,
     )
     assert legacy.returncode == 0, legacy.stdout + legacy.stderr
+
+    modern_stdio_script = (
+        Path(__file__).parents[1] / "resources" / "modern_stdio_subscriptions_wire.mjs"
+    ).read_text(encoding="utf-8")
+    modern_stdio = subprocess.run(  # noqa: S603
+        [
+            shutil.which("node") or "node",
+            "--input-type=module",
+            "--eval",
+            modern_stdio_script,
+        ],
+        cwd=output,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert modern_stdio.returncode == 0, modern_stdio.stdout + modern_stdio.stderr

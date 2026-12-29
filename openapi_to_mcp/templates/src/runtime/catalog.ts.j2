@@ -10,7 +10,6 @@ import { createCatalogPaginator } from './catalog_pagination.js';
 export { dynamicCatalogTools } from './catalog_entries.js';
 export { createCatalogPaginator } from './catalog_pagination.js';
 import {
-  subscriptionCapabilities,
   type SubscriptionChange,
   type SubscriptionConfig,
   type SubscriptionPublisher,
@@ -43,6 +42,9 @@ export interface Catalog {
   prompts?: CatalogPrompt[];
   /** This callback owns authentication and authorization. Caller identity is untrusted. */
   authorize?: (kind: CatalogKind, key: string, caller: RequestCallerContext, resource?: CatalogAuthorizationContext) => boolean | Promise<boolean>;
+  /** Allow resource and prompt entries added in later snapshots. */
+  resourcesEnabled?: boolean;
+  promptsEnabled?: boolean;
   /** Allow completion providers added in later snapshots. */
   completionEnabled?: boolean;
   pageSize?: number;
@@ -67,32 +69,19 @@ function boundedArgs(args: Record<string, string>): void {
   for (const [key, value] of entries) { bounded(key); bounded(value); }
 }
 export function catalogCapabilities(catalog: Catalog): ServerCapabilities {
-  const result: ServerCapabilities = {};
   const current = catalog.snapshot?.() ?? catalog;
-  const hasResources = Boolean(current.resources?.length || current.templates?.length);
-  const hasPrompts = Boolean(current.prompts?.length);
-  if (hasResources || catalog.subscriptions?.resourcesListChanged || catalog.subscriptions?.resourceSubscriptions) {
-    result.resources = {
-      ...(catalog.subscriptions?.resourcesListChanged ? { listChanged: true } : {}),
-      ...(catalog.subscriptions?.resourceSubscriptions &&
-      (!catalog.authorize || catalog.subscriptions?.resourceSubscriptionsAuthorized)
-        ? { subscribe: true }
-        : {}),
-    };
-  }
-  if (hasPrompts || catalog.subscriptions?.promptsListChanged) {
-    result.prompts = catalog.subscriptions?.promptsListChanged ? { listChanged: true } : {};
-  }
+  const result: ServerCapabilities = {};
+  if (current.resources?.length || current.templates?.length || catalog.resourcesEnabled) result.resources = {};
+  if (current.prompts?.length || catalog.promptsEnabled) result.prompts = {};
   if (current.templates?.some((item) => item.complete) || current.prompts?.some((item) => item.complete) || catalog.completionEnabled) result.completions = {};
-  return { ...result, ...subscriptionCapabilities({
-    ...catalog.subscriptions,
-    resourcesListChanged: Boolean(catalog.subscriptions?.resourcesListChanged && hasResources),
-    resourceSubscriptions: Boolean(
-      catalog.subscriptions?.resourceSubscriptions && hasResources &&
-      (!catalog.authorize || catalog.subscriptions?.resourceSubscriptionsAuthorized)
-    ),
-    promptsListChanged: Boolean(catalog.subscriptions?.promptsListChanged && hasPrompts),
-  }) };
+  const config = catalog.subscriptions;
+  if (config?.toolsListChanged) result.tools = { listChanged: true };
+  if (result.prompts && config?.promptsListChanged) result.prompts = { listChanged: true };
+  if (result.resources && config?.resourcesListChanged) result.resources = { listChanged: true };
+  if (result.resources && config?.resourceSubscriptions && (!catalog.authorize || config.resourceSubscriptionsAuthorized)) {
+    result.resources = { ...result.resources, subscribe: true };
+  }
+  return result;
 }
 
 export function bindCatalogChanges(
@@ -121,8 +110,8 @@ export function registerCatalog(
   const allowed = async (kind: CatalogKind, key: string, resource?: CatalogAuthorizationContext) => catalog.authorize ? await catalog.authorize(kind, key, getRequestCallerContext(), resource) : true;
   const page = createCatalogPaginator(catalog);
   const initial = catalogEntries(catalog);
-  const hasResources = Boolean(initial.resources.length || initial.templates.length || catalog.subscriptions?.resourcesListChanged || catalog.subscriptions?.resourceSubscriptions);
-  const hasPrompts = Boolean(initial.prompts.length || catalog.subscriptions?.promptsListChanged);
+  const hasResources = Boolean(initial.resources.length || initial.templates.length || catalog.resourcesEnabled);
+  const hasPrompts = Boolean(initial.prompts.length || catalog.promptsEnabled);
   if (hasResources) {
     server.setRequestHandler('resources/list', async (request) => {
       const { resources } = catalogEntries(catalog);

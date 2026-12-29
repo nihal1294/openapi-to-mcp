@@ -6,41 +6,15 @@ import jinja2
 from openapi_to_mcp.adapters.generator import Generator
 from tests.utils import setup_path_mocks
 
-_RUNTIME_FILES = (
-    "audit",
-    "auth",
-    "basic_auth",
-    "cache",
-    "catalog",
-    "catalog_entries",
-    "catalog_hints",
-    "catalog_pagination",
-    "circuit_breaker",
-    "config",
-    "errors",
-    "executor",
-    "executor_support",
-    "form_media",
-    "generated",
-    "http_transport",
-    "interaction",
-    "interaction_state",
-    "limiter",
-    "observability",
-    "performance_preset",
-    "query",
-    "rate_limit",
-    "redaction",
-    "request",
-    "request_context",
-    "resilience",
-    "response",
-    "response_body",
-    "retry",
-    "serialization",
-    "subscriptions",
-    "tool_access",
-    "validation",
+_TEMPLATES = Path(__file__).parents[2] / "openapi_to_mcp/templates/src/runtime"
+_CUSTOM_FILES = sorted(
+    template.name.removesuffix(".ts.j2")
+    for template in (_TEMPLATES.parent / "custom").glob("*.ts.j2")
+)
+_RUNTIME_FILES = sorted(
+    template.name.removesuffix(".ts.j2")
+    for template in _TEMPLATES.glob("*.ts.j2")
+    if template.name not in {"telemetry.ts.j2", "health.ts.j2", "tool_headers.ts.j2"}
 )
 
 
@@ -103,10 +77,16 @@ def test_generator_generate_files_success(mocker: MagicMock) -> None:
     mock_render.assert_has_calls(
         [mocker.call(name, path) for name, path in expected_calls], any_order=True
     )
-    assert mock_render_if_missing.call_args_list == [
-        mocker.call(f"src/custom/{name}.ts.j2", output_files[f"src/custom/{name}.ts"])
-        for name in ("tools", "catalog")
-    ]
+    assert mock_render_if_missing.call_count == len(_CUSTOM_FILES)
+    mock_render_if_missing.assert_has_calls(
+        [
+            mocker.call(
+                f"src/custom/{name}.ts.j2", output_files[f"src/custom/{name}.ts"]
+            )
+            for name in _CUSTOM_FILES
+        ],
+        any_order=True,
+    )
 
 
 def _output_files() -> dict[str, MagicMock]:
@@ -121,8 +101,10 @@ def _output_files() -> dict[str, MagicMock]:
         "src/index.ts": MagicMock(spec=Path, name="index_ts"),
         "src/server.ts": MagicMock(spec=Path, name="server_ts"),
         "src/transport.ts": MagicMock(spec=Path, name="transport_ts"),
-        "src/custom/catalog.ts": MagicMock(spec=Path, name="custom_catalog"),
-        "src/custom/tools.ts": MagicMock(spec=Path, name="custom_tools"),
+        **{
+            f"src/custom/{name}.ts": MagicMock(spec=Path, name=name)
+            for name in _CUSTOM_FILES
+        },
         **{
             f"src/runtime/{name}.ts": MagicMock(spec=Path, name=name)
             for name in _RUNTIME_FILES
