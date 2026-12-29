@@ -11,13 +11,11 @@ from openapi_to_mcp.mapping.request_media_special import (
     _binary_schema,
     _implicit_binary,
     _is_binary,
+    _restore_binary_annotations,
     _sequence_variant,
 )
 from openapi_to_mcp.mapping.tool_examples import add_media_example
 from openapi_to_mcp.schema.converter import openapi_schema_to_json_schema
-from openapi_to_mcp.schema.dialects import check_schema_dialects
-from openapi_to_mcp.schema.fidelity import check_schema_fidelity
-from openapi_to_mcp.schema.registry import has_schema_reference
 
 if TYPE_CHECKING:
     from openapi_to_mcp.schema.registry import SchemaRegistry
@@ -168,12 +166,12 @@ def _multipart_variant(
     if ";" in media_type:
         raise ValueError("Multipart request media parameters are unsupported.")
     schema, metadata = normalize_multipart(spec, media)
-    if registry is not None:
-        if has_schema_reference(schema):
-            schema = registry.convert(schema)
-        else:
-            check_schema_dialects(schema, spec)
-            check_schema_fidelity(schema, spec)
+    _restore_binary_annotations(spec, media, schema, metadata)
+    schema = (
+        registry.convert(schema)
+        if registry is not None
+        else openapi_schema_to_json_schema(schema, spec, raise_on_error=True)
+    )
     return schema, {"kind": "multipart", "multipart": metadata}
 
 

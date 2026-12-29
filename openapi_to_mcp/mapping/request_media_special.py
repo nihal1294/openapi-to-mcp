@@ -98,3 +98,22 @@ def _binary_schema() -> dict[str, Any]:
         "required": ["base64"],
         "additionalProperties": False,
     }
+
+
+def _restore_binary_annotations(
+    spec: dict[str, Any],
+    media: dict[str, Any],
+    schema: dict[str, Any],
+    metadata: dict[str, Any],
+) -> None:
+    """Keep annotations used by directional conversion on projected binary fields."""
+    original = resolve_local(spec, media.get("schema"))
+    properties = original.get("properties", {})
+    for name, field in metadata["fields"].items():
+        if field.get("kind") != "binary":
+            continue
+        source = resolve_local(spec, properties[name])
+        projected = schema["properties"][name]
+        for key in ("title", "description", "deprecated", "readOnly", "writeOnly"):
+            if key in source:
+                projected[key] = source[key]
