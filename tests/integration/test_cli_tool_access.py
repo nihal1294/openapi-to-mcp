@@ -47,7 +47,8 @@ def test_generate_emits_tool_access_runtime_wiring(
     assert "MCP_TOOL_ACCESS_DEFAULT=allow" in env_example
     assert "MCP_TOOL_IDENTITY_HEADER=" in env_example
     assert "MCP_TOOL_ALLOWLISTS=" in env_example
-    assert "filterToolsForCaller(this.allTools)" in server_source
+    assert "filterToolsForCaller([...this.allTools, ...dynamic])" in server_source
+    assert "assertToolAllowed(toolName)" in server_source
     assert "tool_execution_denied" in server_source
     assert "error.meta.source !== 'auth'" in server_source
     assert "withRequestCallerContext" in transport_source

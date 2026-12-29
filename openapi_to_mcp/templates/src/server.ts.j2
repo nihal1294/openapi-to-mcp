@@ -6,7 +6,11 @@ import {
 } from '@modelcontextprotocol/server';
 import * as console from 'console';
 
+import { getCatalog } from './custom/catalog.js';
 import { getCustomTools } from './custom/tools.js';
+import { catalogCapabilities, createCatalogPaginator, dynamicCatalogTools, registerCatalog, type Catalog } from './runtime/catalog.js';
+import { catalogHints } from './runtime/catalog_hints.js';
+import { getRequestCallerContext } from './runtime/request_context.js';
 import {
   type CustomToolDefinition,
   toolRuntimeMap,
@@ -91,14 +95,15 @@ export class OpenApiMcpServer {
   private readonly executor: ToolExecutor;
   private readonly allTools = mergeTools(this.customToolMap);
 
-  constructor(executor = new ToolExecutor()) {
+  constructor(executor = new ToolExecutor(), catalog = getCatalog()) {
     this.executor = executor;
     this.server = new Server(
       { name: '{{ server_name }}', version: '{{ server_version }}' },
-      { capabilities: { tools: {} } }
+      { cacheHints: catalogHints(catalog), capabilities: { tools: {}, ...catalogCapabilities(catalog) } }
     );
     OpenApiMcpServer.activeInstances.add(this);
-    this.setupRequestHandlers();
+    this.setupRequestHandlers(catalog);
+    registerCatalog(this.server, catalog);
     OpenApiMcpServer.setupGracefulShutdown();
     this.server.onerror = (error) => console.error('[MCP Server Error]', error);
     this.server.onclose = () => OpenApiMcpServer.activeInstances.delete(this);
@@ -148,18 +153,45 @@ export class OpenApiMcpServer {
     });
   }
 
-  private setupRequestHandlers(): void {
-    this.server.setRequestHandler('tools/list', async () => ({
-      tools: filterToolsForCaller(this.allTools),
-    }));
+  private dynamicTools(catalog: Catalog): { tools: CustomToolDefinition[]; revision: string } {
+    const snapshot = dynamicCatalogTools(catalog);
+    for (const item of snapshot.tools) {
+      if (toolRuntimeMap.has(item.tool.name) || this.customToolMap.has(item.tool.name)) {
+        throw new Error(`Dynamic tool '${item.tool.name}' conflicts with an existing tool.`);
+      }
+    }
+    return snapshot;
+  }
+
+  private async dynamicToolAllowed(catalog: Catalog, name: string): Promise<boolean> {
+    return catalog.authorize ? await catalog.authorize('tool', name, getRequestCallerContext()) : true;
+  }
+
+  private setupRequestHandlers(catalog: Catalog): void {
+    const paginate = createCatalogPaginator(catalog);
+    this.server.setRequestHandler('tools/list', async (request) => {
+      const snapshot = this.dynamicTools(catalog);
+      const permitted = await Promise.all(snapshot.tools.map(async item =>
+        await this.dynamicToolAllowed(catalog, item.tool.name) ? item.tool : undefined));
+      if (this.dynamicTools(catalog).revision !== snapshot.revision) {
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Dynamic tools changed; retry the request.');
+      }
+      const dynamic = permitted.filter((item): item is NonNullable<typeof item> => item !== undefined);
+      const filtered = filterToolsForCaller([...this.allTools, ...dynamic]);
+      if (catalog.pageSize === undefined) return { tools: filtered };
+      const page = paginate('tools', filtered, [snapshot.revision, ...filtered.map(item => item.name)], request.params?.cursor);
+      return { tools: page.items, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+    });
     this.server.setRequestHandler(
       'tools/call',
       async (request, ctx): Promise<CallToolResult> => {
         const toolName = request.params.name;
         const args = (request.params.arguments || {}) as Record<string, unknown>;
-        const customTool = this.customToolMap.get(toolName);
+        const snapshot = this.dynamicTools(catalog);
+        const dynamicTool = snapshot.tools.find(item => item.tool.name === toolName);
+        const customTool = this.customToolMap.get(toolName) ?? dynamicTool;
         const tool = toolRuntimeMap.get(toolName);
-        const outputSchema = this.allTools.find(({ name }) => name === toolName)?.outputSchema;
+        const outputSchema = customTool?.tool.outputSchema ?? this.allTools.find(({ name }) => name === toolName)?.outputSchema;
         if (!customTool && !tool) {
           throw new ProtocolError(
             ProtocolErrorCode.MethodNotFound,
@@ -171,6 +203,17 @@ export class OpenApiMcpServer {
         try {
           assertToolAllowed(toolName);
           ctx.mcpReq.signal.throwIfAborted();
+          if (dynamicTool) {
+            if (!await this.dynamicToolAllowed(catalog, toolName)) {
+              throw new ProtocolError(ProtocolErrorCode.MethodNotFound, `Tool '${toolName}' not found.`);
+            }
+            const current = this.dynamicTools(catalog);
+            if (current.revision !== snapshot.revision || !current.tools.some(item => item.tool.name === toolName)) {
+              throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Dynamic tools changed; retry the request.');
+            }
+            assertToolAllowed(toolName);
+            ctx.mcpReq.signal.throwIfAborted();
+          }
           const result = customTool
             ? await customTool.handler(args, { signal: ctx.mcpReq.signal })
             : await this.executor.execute(toolName, tool!, args, ctx.mcpReq.signal);

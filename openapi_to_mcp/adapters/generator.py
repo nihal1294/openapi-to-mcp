@@ -16,6 +16,10 @@ RUNTIME_TEMPLATE_NAMES = (
     "auth",
     "basic_auth",
     "cache",
+    "catalog",
+    "catalog_entries",
+    "catalog_pagination",
+    "catalog_hints",
     "circuit_breaker",
     "config",
     "errors",
@@ -40,7 +44,7 @@ RUNTIME_TEMPLATE_NAMES = (
     "validation",
 )
 HTTP_RUNTIME_TEMPLATE_NAMES = ("health",)
-CUSTOM_TEMPLATE_NAMES = ("tools",)
+CUSTOM_TEMPLATE_NAMES = ("tools", "catalog")
 
 
 class Generator:

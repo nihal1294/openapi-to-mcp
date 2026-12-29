@@ -30,6 +30,7 @@ nav:
       - Auth and Environment: guides/auth-and-env.md
       - Form and Whole-query Serialization: guides/form-serialization.md
       - Customization Boundary: guides/customization.md
+      - Catalog: guides/catalog.md
       - mcpgen.yaml: guides/mcpgen-policy.md
       - Generated Project: guides/generated-project.md
       - Compatibility Checks: guides/compatibility-checks.md

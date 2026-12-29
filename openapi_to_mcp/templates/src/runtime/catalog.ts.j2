@@ -1,0 +1,138 @@
+import {
+  ProtocolError, ProtocolErrorCode, ResourceNotFoundError,
+  type CompleteResult, type GetPromptResult, type Prompt, type ReadResourceResult,
+  type Resource, type ListResourceTemplatesResult, type Server, type ServerCapabilities,
+} from '@modelcontextprotocol/server';
+import { getRequestCallerContext, type RequestCallerContext } from './request_context.js';
+import type { CustomToolDefinition } from './generated.js';
+import { catalogEntries } from './catalog_entries.js';
+import { createCatalogPaginator } from './catalog_pagination.js';
+export { dynamicCatalogTools } from './catalog_entries.js';
+export { createCatalogPaginator } from './catalog_pagination.js';
+
+type ResourceTemplate = ListResourceTemplatesResult['resourceTemplates'][number];
+
+export type CatalogKind = 'resource' | 'template' | 'prompt' | 'tool';
+export type CatalogSnapshot = Pick<Catalog, 'resources' | 'templates' | 'prompts'> & {
+  /** Revision must change whenever dynamic tools, their handlers or visibility change. */
+  tools?: CustomToolDefinition[];
+  toolsRevision?: string;
+};
+export interface CatalogCallContext { signal: AbortSignal; caller: RequestCallerContext }
+export interface CatalogAuthorizationContext {
+  uri?: string;
+  variables?: Record<string, string | string[]>;
+}
+export type CompletionProvider = (argument: { name: string; value: string }, context: Record<string, string>, call: CatalogCallContext) => Promise<string[]>;
+export interface CatalogResource { resource: Resource; read: (uri: string, call: CatalogCallContext) => Promise<ReadResourceResult> }
+export interface CatalogTemplate { template: ResourceTemplate; read: (uri: string, variables: Record<string, string | string[]>, call: CatalogCallContext) => Promise<ReadResourceResult>; complete?: CompletionProvider }
+export interface CatalogPrompt { prompt: Prompt; get: (args: Record<string, string>, call: CatalogCallContext) => Promise<GetPromptResult>; complete?: CompletionProvider }
+export interface Catalog {
+  cacheHints?: import('./catalog_hints.js').CatalogHints;
+  resources?: CatalogResource[];
+  templates?: CatalogTemplate[];
+  prompts?: CatalogPrompt[];
+  /** This callback owns authentication and authorization. Caller identity is untrusted. */
+  authorize?: (kind: CatalogKind, key: string, caller: RequestCallerContext, resource?: CatalogAuthorizationContext) => boolean | Promise<boolean>;
+  /** Allow completion providers added in later snapshots. */
+  completionEnabled?: boolean;
+  pageSize?: number;
+  /** Trusted application-owned session or principal binding for HTTP pagination. */
+  paginationScope?: (caller: RequestCallerContext) => string;
+  /** Read the current catalog view for each list/read request. */
+  snapshot?: () => CatalogSnapshot;
+}
+
+const MAX_STRING = 4096;
+const MAX_ARGUMENTS = 64;
+
+function invalid(message: string): never { throw new ProtocolError(ProtocolErrorCode.InvalidParams, message); }
+function bounded(value: string): void { if (value.length > MAX_STRING) invalid('Catalog input is too long.'); }
+function boundedArgs(args: Record<string, string>): void {
+  const entries = Object.entries(args);
+  if (entries.length > MAX_ARGUMENTS) invalid('Too many arguments.');
+  for (const [key, value] of entries) { bounded(key); bounded(value); }
+}
+export function catalogCapabilities(catalog: Catalog): ServerCapabilities {
+  const current = catalog.snapshot?.() ?? catalog;
+  const result: ServerCapabilities = {};
+  if (current.resources?.length || current.templates?.length) result.resources = {};
+  if (current.prompts?.length) result.prompts = {};
+  if (current.templates?.some((item) => item.complete) || current.prompts?.some((item) => item.complete) || catalog.completionEnabled) result.completions = {};
+  return result;
+}
+
+export function registerCatalog(server: Server, catalog: Catalog): void {
+  const allowed = async (kind: CatalogKind, key: string, resource?: CatalogAuthorizationContext) => catalog.authorize ? await catalog.authorize(kind, key, getRequestCallerContext(), resource) : true;
+  const page = createCatalogPaginator(catalog);
+  const initial = catalogEntries(catalog);
+  const hasResources = Boolean(initial.resources.length || initial.templates.length);
+  const hasPrompts = Boolean(initial.prompts.length);
+  if (hasResources) {
+    server.setRequestHandler('resources/list', async (request) => {
+      const { resources } = catalogEntries(catalog);
+      const visible = (await Promise.all(resources.map(async (x) => await allowed('resource', x.resource.uri) ? x.resource : undefined))).filter((x): x is Resource => !!x);
+      const result = page('resources', visible, visible.map((x) => x.uri), request.params?.cursor);
+      return { resources: result.items, ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) };
+    });
+    server.setRequestHandler('resources/templates/list', async (request) => {
+      const { templates } = catalogEntries(catalog);
+      const visible = (await Promise.all(templates.map(async (x) => await allowed('template', x.template.uriTemplate) ? x.template : undefined))).filter((x): x is ResourceTemplate => !!x);
+      const result = page('templates', visible, visible.map((x) => x.uriTemplate), request.params?.cursor);
+      return { resourceTemplates: result.items, ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) };
+    });
+    server.setRequestHandler('resources/read', async (request, ctx) => {
+      const { resources, templates } = catalogEntries(catalog);
+      const uri = request.params.uri; bounded(uri);
+      const call = { signal: ctx.mcpReq.signal, caller: getRequestCallerContext() };
+      const resource = resources.find((x) => x.resource.uri === uri);
+      if (resource) {
+        if (await allowed('resource', uri)) return await resource.read(uri, call);
+        throw new ResourceNotFoundError(uri);
+      }
+      for (const item of templates) {
+        const variables = item.uri.match(uri);
+        if (variables) {
+          if (await allowed('template', item.template.uriTemplate, { uri, variables })) return await item.read(uri, variables, call);
+          throw new ResourceNotFoundError(uri);
+        }
+      }
+      throw new ResourceNotFoundError(uri);
+    });
+  }
+  if (hasPrompts) {
+    server.setRequestHandler('prompts/list', async (request) => {
+      const { prompts } = catalogEntries(catalog);
+      const visible = (await Promise.all(prompts.map(async (x) => await allowed('prompt', x.prompt.name) ? x.prompt : undefined))).filter((x): x is Prompt => !!x);
+      const result = page('prompts', visible, visible.map((x) => x.name), request.params?.cursor);
+      return { prompts: result.items, ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) };
+    });
+    server.setRequestHandler('prompts/get', async (request, ctx) => {
+      const { prompts } = catalogEntries(catalog);
+      const { name } = request.params; bounded(name);
+      const item = prompts.find((x) => x.prompt.name === name);
+      if (!item || !await allowed('prompt', name)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Prompt not found.');
+      const args = request.params.arguments ?? {}; boundedArgs(args);
+      const definitions = item.prompt.arguments ?? [];
+      if (Object.keys(args).some((key) => !definitions.some((arg) => arg.name === key)) || definitions.some((arg) => arg.required && !(arg.name in args))) invalid('Invalid prompt arguments.');
+      return await item.get(args, { signal: ctx.mcpReq.signal, caller: getRequestCallerContext() });
+    });
+  }
+  if (initial.templates.some((x) => x.complete) || initial.prompts.some((x) => x.complete) || catalog.completionEnabled) {
+    server.setRequestHandler('completion/complete', async (request, ctx): Promise<CompleteResult> => {
+      const { templates, prompts } = catalogEntries(catalog);
+      const { ref, argument } = request.params;
+      bounded(argument.name); bounded(argument.value);
+      const context = request.params.context?.arguments ?? {}; boundedArgs(context);
+      const item = ref.type === 'ref/prompt' ? prompts.find((x) => x.prompt.name === ref.name) : templates.find((x) => x.template.uriTemplate === ref.uri);
+      const kind = ref.type === 'ref/prompt' ? 'prompt' : 'template';
+      const key = ref.type === 'ref/prompt' ? ref.name : ref.uri; bounded(key);
+      if (!item?.complete || !await allowed(kind, key)) invalid('Completion reference not found.');
+      const names = ref.type === 'ref/prompt' ? (prompts.find((x) => x.prompt.name === ref.name)?.prompt.arguments ?? []).map((x) => x.name) : templates.find((x) => x.template.uriTemplate === ref.uri)?.uri.variableNames ?? [];
+      if (!names.includes(argument.name)) invalid('Unknown completion argument.');
+      const values = await item.complete(argument, context, { signal: ctx.mcpReq.signal, caller: getRequestCallerContext() });
+      if (values.length > 100 || values.some((x) => typeof x !== 'string' || x.length > MAX_STRING)) throw new Error('Invalid completion values.');
+      return { completion: { values } };
+    });
+  }
+}
