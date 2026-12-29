@@ -33,6 +33,8 @@ def test_object_constraints_wire(tmp_path: Path, transport: str) -> None:
         "maxProperties": 2,
         "patternProperties": {"^x-": {"type": "string"}},
         "additionalProperties": False,
+        "dependentRequired": {"x-a": ["x-b"]},
+        "dependentSchemas": {"x-a": {"properties": {"x-b": {"const": "paired"}}}},
     }
     spec = {
         "openapi": "3.2.1",
@@ -76,12 +78,17 @@ def test_object_constraints_wire(tmp_path: Path, transport: str) -> None:
         ]
         assert field["additionalProperties"] is False
         assert field["patternProperties"]["^x-"]["type"] == "string"
+        assert field["dependentRequired"] == schema["dependentRequired"]
+        assert field["dependentSchemas"] == schema["dependentSchemas"]
         for value, invalid in (
-            ({"x-a": "ok"}, False),
+            ({"x-z": "ok"}, False),
+            ({"x-a": "ok", "x-b": "paired"}, False),
+            ({"x-a": "ok"}, True),
+            ({"x-a": "ok", "x-b": "wrong"}, True),
             ({}, True),
             ({"bad": "x"}, True),
-            ({"x-a": 1}, True),
-            ({"x-a": "a", "x-b": "b", "x-c": "c"}, True),
+            ({"x-z": 1}, True),
+            ({"x-a": "a", "x-b": "paired", "x-c": "c"}, True),
         ):
             response = await execute_mcp_server(
                 ServerTestRequest(
@@ -111,4 +118,4 @@ def test_object_constraints_wire(tmp_path: Path, transport: str) -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
-    assert len(Capture.requests) == 1
+    assert len(Capture.requests) == 2
