@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 **Form serialization migration:** Earlier generated servers used Axios's implicit form serializer, which could emit names such as `tags[]` and `object[key]`. Declared form encoding now uses repeated array names or comma-separated items and serializes content-mode objects as JSON. Check affected endpoints before regenerating; see the [migration guide](https://nihal1294.github.io/openapi-to-mcp/guides/form-serialization/#migration).
 
+## [0.16.1](https://github.com/nihal1294/openapi-to-mcp/compare/v0.16.0...v0.16.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** bump click from 8.5.0 to 8.5.1 in the python-runtime group ([#172](https://github.com/nihal1294/openapi-to-mcp/issues/172)) ([03831b9](https://github.com/nihal1294/openapi-to-mcp/commit/03831b961ec72872ae3ab1a19d713eb3c2adb8f2))
+* **deps:** bump filelock from 4.2.10 to 4.3.0 ([#181](https://github.com/nihal1294/openapi-to-mcp/issues/181)) ([c395463](https://github.com/nihal1294/openapi-to-mcp/commit/c395463e2ea001fa6c0081ea0b9e9424e40f170c))
+* **deps:** bump pyyaml from 6.0.3 to 6.0.4 in the python-runtime group ([#180](https://github.com/nihal1294/openapi-to-mcp/issues/180)) ([2535b2c](https://github.com/nihal1294/openapi-to-mcp/commit/2535b2c0054c87c84368e7a988a1e2630f2b908f))
+* **deps:** update generated packages and audit minimum versions ([#187](https://github.com/nihal1294/openapi-to-mcp/issues/187)) ([f2ccfdf](https://github.com/nihal1294/openapi-to-mcp/commit/f2ccfdf76efdc4e7ddf9e1f5aa094573e72049f1))
+
 ## [0.16.0](https://github.com/nihal1294/openapi-to-mcp/compare/v0.15.0...v0.16.0) (2026-11-15)
 
 
