@@ -118,8 +118,9 @@ try {
       assert.equal((await next()).method, 'notifications/progress');
       const elicit = await next();
       assert.equal(elicit.method, 'elicitation/create');
-      if (mode === 'legacy-bare-invalid') {
-        send({ id: elicit.id, result: { action: 'accept', content: { name: 1 } } });
+      if (mode === 'legacy-bare-invalid' || mode.endsWith('-missing')) {
+        const result = mode.endsWith('-missing') ? { action: 'accept' } : { action: 'accept', content: { name: 1 } };
+        send({ id: elicit.id, result });
         assert.ok((await next()).error);
       } else if (mode === 'legacy-bare-accept') {
         send({ id: elicit.id, result: { action: 'accept', content: { name: 'Alice' } } });
@@ -149,6 +150,8 @@ try {
         "legacy-logging-disabled",
         "legacy-bare",
         "legacy-bare-invalid",
+        "legacy-bare-missing",
+        "legacy-form-missing",
         "legacy-bare-accept",
     ],
 )

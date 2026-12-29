@@ -107,6 +107,26 @@ assert.equal((await legacy.context.elicitLegacy({ mode: 'form', message: 'Name',
 await legacy.context.log('error', 'not-requested');
 assert.equal(notifications.length, 2);
 await legacy.close();
+const legacyForm = { message: 'Name', requestedSchema: {
+  type: 'object', properties: { name: { type: 'string' } }, required: ['name'],
+} };
+const accepted = { action: 'accept' };
+const legacyRequest = { signal: controller.signal, requestState: () => undefined };
+const legacyBare = await createInteractionContext({ mcpReq: { ...legacyRequest, send: async () => accepted } },
+  { toolName: 'action', args: {}, legacyCapabilities: { elicitation: {} } });
+await assert.rejects(() => legacyBare.context.elicitLegacy(legacyForm), /missing form content/);
+accepted.content = {};
+await assert.rejects(() => legacyBare.context.elicitLegacy(legacyForm), /requested schema/);
+accepted.content = { name: 'Alice' };
+assert.equal((await legacyBare.context.elicitLegacy(legacyForm)).content.name, 'Alice');
+await legacyBare.close();
+const links = await createInteractionContext({ mcpReq: {
+  ...legacyRequest, elicitInput: async () => ({ action: 'accept' }),
+} }, { toolName: 'action', args: {}, legacyCapabilities: { elicitation: { url: {} } } });
+assert.equal((await links.context.elicitLegacy({
+  mode: 'url', message: 'Continue', url: 'https://example.com/', elicitationId: 'link',
+})).action, 'accept');
+await links.close();
 const legacyLogged = await make({ envelope: {}, legacyLogLevel: 'warning' });
 await legacyLogged.context.log('info', 'filtered');
 await legacyLogged.context.log('error', 'emitted');

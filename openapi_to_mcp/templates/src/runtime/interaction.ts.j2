@@ -111,9 +111,12 @@ export async function createInteractionContext(
       const result = bareForm
         ? await req.send({ method: 'elicitation/create', params: { ...params, mode: 'form' } }, { signal: req.signal })
         : await req.elicitInput(params, { signal: req.signal });
-      if (bareForm && result.action === 'accept' && result.content) {
-        const validation = await fromJsonSchema(params.requestedSchema)['~standard'].validate(result.content);
-        if (validation.issues) throw new Error('Elicitation response does not match requested schema');
+      if (params.mode !== 'url' && result.action === 'accept') {
+        if (result.content == null) throw new Error('Accepted elicitation response is missing form content');
+        if (bareForm) {
+          const validation = await fromJsonSchema(params.requestedSchema)['~standard'].validate(result.content);
+          if (validation.issues) throw new Error('Elicitation response does not match requested schema');
+        }
       }
       active();
       return result;
