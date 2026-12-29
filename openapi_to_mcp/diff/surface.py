@@ -36,13 +36,14 @@ class ToolSurface:
         return (self.method.upper(), self.path)
 
 
-def build_tool_surfaces(
+def build_tool_surfaces(  # noqa: PLR0913
     spec: dict[str, Any],
     *,
     policy: PolicyConfig | None = None,
     tool_grouping: str | None = None,
     tool_descriptions: str | None = None,
     tool_name_policy: str | None = None,
+    document_url: str | None = None,
 ) -> dict[str, ToolSurface]:
     """Return comparable tool surfaces keyed by tool name."""
     # Defer the command package import until diff initialization is complete.
@@ -65,7 +66,9 @@ def build_tool_surfaces(
         on_mapping_error="fail",
         on_schema_error="skip",
     )
-    prepared = prepare_tools(spec, behavior=behavior, policy=policy)
+    prepared = prepare_tools(
+        spec, behavior=behavior, policy=policy, document_url=document_url
+    )
     _raise_if_mapper_skipped_operations(prepared.report)
     runtime_tools = prepared.runtime_registry
     return {

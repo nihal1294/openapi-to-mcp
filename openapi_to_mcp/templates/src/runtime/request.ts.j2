@@ -1,6 +1,5 @@
 import axios, { type AxiosInstance } from 'axios';
 
-import { selectBaseURL } from './servers.js';
 import { resolveAuthForTool } from './auth.js';
 import { MAX_RESPONSE_BYTES, TARGET_API_AUTH_HEADER, TARGET_API_BASE_URL, TOOL_TIMEOUT_MS } from './config.js';
 import { admitResponseBody, resolveResponseByteLimit } from './response_body.js';
@@ -12,6 +11,7 @@ import {
   serializeQueryEntries,
   type QueryEntry,
 } from './query.js';
+import { selectBaseURL } from './servers.js';
 import { applyCookieParam, serializeCookieParam, applyQueryParam, serializeHeaderValue, serializePathValue } from './serialization.js';
 
 export interface RequestContext {
@@ -61,8 +61,10 @@ export function buildRequestContext(
   );
   requestContext.sensitiveCookieNames = authNames.cookies;
   requestContext.sensitiveQueryNames = authNames.query;
+  const ordered = requestContext.cookiePairs?.filter(([name]) => !Object.hasOwn(requestContext.cookies, name));
+  if (ordered?.length) applyCookieHeader(requestContext.headers, Object.create(null), ordered);
   applyDefaultAuthHeader(requestContext.headers);
-  applyCookieHeader(requestContext.headers, requestContext.cookies, requestContext.cookiePairs);
+  applyCookieHeader(requestContext.headers, requestContext.cookies);
   requestContext.requestData = applyRequestBody(tool, args, requestContext.headers);
   requestContext.wireData = requestContext.requestData;
   if (tool.requestBody?.form && requestContext.requestData !== undefined) {
@@ -99,11 +101,11 @@ export async function executeHttpRequest(
   let adapterFailed = false;
   let adapterFailure: unknown;
   try {
-    const adapter = axios.getAdapter(axiosInstance.defaults.adapter);
-    const limit = resolveResponseByteLimit(MAX_RESPONSE_BYTES, tool.execution?.maxResponseBytes);
     if (!requestContext.targetPath.startsWith('/') || requestContext.targetPath.startsWith('//') || requestContext.targetPath.includes('\\')) {
       throw createToolExecutionError('invalid_target_path', 'validation', false, 'Operation requires an origin-relative path.');
     }
+    const adapter = axios.getAdapter(axiosInstance.defaults.adapter);
+    const limit = resolveResponseByteLimit(MAX_RESPONSE_BYTES, tool.execution?.maxResponseBytes);
     const response = await axiosInstance.request({
       method: tool.method,
       baseURL: selectBaseURL(tool),

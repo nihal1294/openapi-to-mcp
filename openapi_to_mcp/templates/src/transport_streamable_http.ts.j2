@@ -7,7 +7,7 @@ import { ToolExecutor } from './runtime/executor.js';
 import { tools } from './runtime/generated.js';
 import { getCustomTools } from './custom/tools.js';
 import { filterToolsForCaller } from './runtime/tool_access.js';
-import { toolHeadersMatch } from './runtime/tool_headers.js';
+{% include 'src/runtime/tool_headers.ts.j2' %}
 import * as console from 'console';
 import { TOOL_IDENTITY_HEADER } from './runtime/config.js';
 import {

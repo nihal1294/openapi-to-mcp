@@ -20,10 +20,6 @@ from openapi_to_mcp.common.spec_compatibility import (
 )
 from openapi_to_mcp.mapping.annotations import derive_tool_annotations
 from openapi_to_mcp.mapping.output_schema import extract_output_schema
-from openapi_to_mcp.mapping.parameters import (
-    apply_bracket_form_profile,
-    validate_parameter,
-)
 from openapi_to_mcp.mapping.security import (
     operation_security,
     operation_security_schemes,
@@ -170,11 +166,19 @@ class Mapper:
                     operation,
                     merged_parameters,
                 )
-                server = select_server(
-                    self.spec, path_item, operation, document_url=self.document_url
-                )
-                if server is not None:
-                    tool_definition["_original_server"] = server
+                try:
+                    server = select_server(
+                        self.spec, path_item, operation, document_url=self.document_url
+                    )
+                except MappingError, ValueError:
+                    selected, _ = selection_decision(
+                        tool_definition, self.policy_config
+                    )
+                    if selected:
+                        raise
+                else:
+                    if server is not None:
+                        tool_definition["_original_server"] = server
                 if row is not None:
                     row["provisional_name"] = tool_definition["name"]
                 self._raise_if_unsupported_swagger(
@@ -406,6 +410,11 @@ class Mapper:
         Returns:
             List of processed parameter metadata.
         """
+        from openapi_to_mcp.mapping.parameters import (  # noqa: PLC0415
+            apply_bracket_form_profile,
+            validate_parameter,
+        )
+
         processed_params: list[dict[str, Any]] = []
         if not isinstance(parameters, list):
             return processed_params

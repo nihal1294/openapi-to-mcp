@@ -120,3 +120,27 @@ def _valid_spec(operation_id: str) -> dict[str, Any]:
 
 def _raise_mapping_error(*_: object) -> None:
     raise MappingError("Spec mapping skipped operation schema(s) during diff.")
+
+
+def test_diff_uses_each_http_source_as_relative_server_base(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = _valid_spec("listPets")
+    spec["servers"] = [{"url": "/api"}]
+    diff_module = importlib.import_module("openapi_to_mcp.commands.diff")
+    monkeypatch.setattr(diff_module, "_load_spec", lambda _source: spec)
+    old_source = "https://old.example/openapi.json"
+    new_source = "https://new.example/openapi.json"
+    result = runner.invoke(
+        cli, ["diff", "-b", old_source, "-a", new_source, "--format", "json"]
+    )
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report["before_source"] == old_source
+    assert report["after_source"] == new_source
+    assert len(report["changes"]) == 1
+    change = report["changes"][0]
+    assert change["code"] == "runtime_changed"
+    assert change["details"] == {"fields": ["server"]}
+    assert "old.example" not in json.dumps(change)
+    assert "new.example" not in json.dumps(change)

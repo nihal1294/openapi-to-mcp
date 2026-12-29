@@ -9,12 +9,12 @@ from openapi_to_mcp.common.exceptions import GenerationError
 # Keep this in sync with Mapper._map_operation_to_tool runtime-only fields.
 _RUNTIME_FIELD_MAP = {
     "_original_method": "method",
-    "_original_server": "server",
     "_original_path": "path",
     "_original_parameters": "parameters",
     "_original_request_body": "requestBody",
     "_original_security": "security",
     "_original_security_schemes": "securitySchemes",
+    "_original_server": "server",
     "_policy_execution": "execution",
 }
 

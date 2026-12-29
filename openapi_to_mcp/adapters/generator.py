@@ -40,7 +40,7 @@ RUNTIME_TEMPLATE_NAMES = (
     "tool_access",
     "validation",
 )
-HTTP_RUNTIME_TEMPLATE_NAMES = ("health", "tool_headers")
+HTTP_RUNTIME_TEMPLATE_NAMES = ("health",)
 CUSTOM_TEMPLATE_NAMES = ("tools",)
 
 

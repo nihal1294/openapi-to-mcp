@@ -31,8 +31,12 @@ class DiffAnalyzer:
         after_options: dict[str, Any] | None = None,
     ) -> DiffReport:
         """Return a report of meaningful MCP-surface changes."""
-        before_tools = build_tool_surfaces(self.before_spec, **(before_options or {}))
-        after_tools = build_tool_surfaces(self.after_spec, **(after_options or {}))
+        before_settings = dict(before_options or {})
+        after_settings = dict(after_options or {})
+        before_settings.setdefault("document_url", _source_url(before_source))
+        after_settings.setdefault("document_url", _source_url(after_source))
+        before_tools = build_tool_surfaces(self.before_spec, **before_settings)
+        after_tools = build_tool_surfaces(self.after_spec, **after_settings)
         before_by_op = {tool.operation_key: tool for tool in before_tools.values()}
         after_by_op = {tool.operation_key: tool for tool in after_tools.values()}
         report = DiffReport(before_source=before_source, after_source=after_source)
@@ -210,6 +214,11 @@ class DiffAnalyzer:
                 hint=hint,
             )
         )
+
+
+def _source_url(source: str) -> str | None:
+    """Use HTTP source locations as bases, leaving other display labels alone."""
+    return source if source.lower().startswith(("http://", "https://")) else None
 
 
 def _auth_contract(surface: ToolSurface) -> dict[str, object]:
