@@ -1,4 +1,4 @@
-"""Audit fresh and minimum-SDK graphs rendered from the generated server template."""
+"""Audit fresh, minimum-SDK and minimum-dependency generated server graphs."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from typing import Any
 
 from scripts.generated_dependency_audit import (
     audit_findings,
+    minimum_dependency_manifest,
     minimum_sdk_manifest,
     render_manifest,
 )
@@ -85,7 +86,7 @@ def _arguments() -> argparse.Namespace:
 
 
 def main() -> int:
-    """Audit both graphs, returning nonzero for vulnerabilities or incomplete checks."""
+    """Return nonzero for vulnerabilities or incomplete checks in any graph."""
     args = _arguments()
     npm = shutil.which("npm")
     if npm is None:
@@ -106,6 +107,7 @@ def main() -> int:
             for label, graph in [
                 ("fresh", manifest),
                 ("minimum-sdk", minimum_sdk_manifest(manifest)),
+                ("minimum-dependencies", minimum_dependency_manifest(manifest)),
             ]:
                 report["resolutions"][label] = audit_graph(
                     npm, Path(temporary) / label, graph

@@ -1,4 +1,4 @@
-"""Dependency audits must cover generated variants and unsafe SDK floors."""
+"""Dependency audits must cover generated variants and unsafe version floors."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import pytest
 
 from scripts.generated_dependency_audit import (
     audit_findings,
+    minimum_dependency_manifest,
     minimum_sdk_manifest,
     render_manifest,
 )
@@ -35,26 +36,51 @@ def test_audit_manifest_tracks_generated_dependency_variants(
 def test_minimum_sdk_graph_keeps_other_dependencies_and_original_manifest() -> None:
     manifest = {
         "dependencies": {
-            "@modelcontextprotocol/server": "^2.4.0",
-            "@modelcontextprotocol/node": "^2.1.2",
-            "axios": "^1.20.0",
+            "@modelcontextprotocol/server": "^2.6.0",
+            "@modelcontextprotocol/node": "^2.1.3",
+            "axios": "^1.23.0",
         }
     }
     minimum = minimum_sdk_manifest(manifest)
     assert minimum["dependencies"] == {
-        "@modelcontextprotocol/server": "2.4.0",
-        "@modelcontextprotocol/node": "2.1.2",
-        "axios": "^1.20.0",
+        "@modelcontextprotocol/server": "2.6.0",
+        "@modelcontextprotocol/node": "2.1.3",
+        "axios": "^1.23.0",
     }
-    assert manifest["dependencies"]["@modelcontextprotocol/server"] == "^2.4.0"
+    assert manifest["dependencies"]["@modelcontextprotocol/server"] == "^2.6.0"
 
 
-@pytest.mark.parametrize("version", ["*", ">=2.0.0", "^2.4.0-beta.1", "workspace:*"])
+@pytest.mark.parametrize("version", ["*", ">=2.0.0", "^2.6.0-beta.1", "workspace:*"])
 def test_unrecognized_sdk_floor_fails_instead_of_auditing_latest(version: str) -> None:
-    with pytest.raises(ValueError, match="SDK version"):
+    with pytest.raises(ValueError, match="Unsupported version"):
         minimum_sdk_manifest(
             {"dependencies": {"@modelcontextprotocol/server": version}}
         )
+
+
+def test_minimum_dependencies_cover_runtime_dev_and_nested_overrides() -> None:
+    manifest = render_manifest("streamable-http", "input", "opentelemetry")
+    minimum = minimum_dependency_manifest(manifest)
+    assert minimum["dependencies"]["axios"] == "1.23.0"
+    assert minimum["devDependencies"]["nodemon"] == "3.1.15"
+    assert minimum["overrides"]["nodemon"]["minimatch"] == "11.0.30"
+    assert minimum["dependencies"]["@opentelemetry/api"] == "1.10.0"
+    assert minimum["engines"] == manifest["engines"]
+    assert manifest["overrides"]["nodemon"]["minimatch"] == "^11.0.30"
+    assert manifest["dependencies"]["axios"] == "^1.23.0"
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        {"dependencies": {"axios": "latest"}},
+        {"devDependencies": {"nodemon": ">=3"}},
+        {"overrides": {"nodemon": {"minimatch": "*"}}},
+    ],
+)
+def test_unsupported_dependency_floor_cannot_report_clean(manifest: dict) -> None:
+    with pytest.raises(ValueError, match="Unsupported version"):
+        minimum_dependency_manifest(manifest)
 
 
 def test_audit_reports_installed_version_advisory_and_fixed_target() -> None:
