@@ -28,6 +28,9 @@ nav:
       - diff: commands/diff.md
   - Guides:
       - Auth and Environment: guides/auth-and-env.md
+      - Parameter Serialization: guides/parameter-serialization.md
+      - Document Metadata: guides/document-metadata.md
+      - Tool Routing Headers: guides/tool-routing-headers.md
       - Form and Whole-query Serialization: guides/form-serialization.md
       - Customization Boundary: guides/customization.md
       - Catalog: guides/catalog.md
@@ -35,8 +38,10 @@ nav:
       - Interactions: guides/interactions.md
       - Subscriptions: guides/subscriptions.md
       - Generated Project: guides/generated-project.md
+      - Schema Validation: guides/schema-validation.md
       - Compatibility Checks: guides/compatibility-checks.md
       - Generation Provenance: guides/generation-provenance.md
+      - Document References: guides/document-references.md
       - Containers: guides/containers.md
       - Local Workflows: guides/local-workflows.md
       - MCP Inspector: guides/mcp-inspector.md

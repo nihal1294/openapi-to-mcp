@@ -16,7 +16,10 @@ class CompositionHandler(SchemaHandler):
         if not isinstance(schema, dict):
             return False
 
-        return any(key in schema for key in ["allOf", "anyOf", "oneOf", "not"])
+        return any(
+            key in schema
+            for key in ["allOf", "anyOf", "oneOf", "not", "if", "then", "else"]
+        )
 
     def handle(
         self, openapi_schema: dict[str, Any], json_schema: dict[str, Any]
@@ -26,13 +29,17 @@ class CompositionHandler(SchemaHandler):
 
         Handles allOf, anyOf, oneOf, and not composition keywords.
         """
-        for comp_key in ["allOf", "oneOf", "anyOf", "not"]:
+        for comp_key in ["allOf", "oneOf", "anyOf", "not", "if", "then", "else"]:
             comp_value = openapi_schema.get(comp_key)
 
-            if comp_key == "not" and isinstance(comp_value, (bool, dict)):
+            if comp_key in ("not", "if", "then", "else") and isinstance(
+                comp_value, (bool, dict)
+            ):
                 # 'not' applies to a single schema
                 json_schema[comp_key] = self.converter.convert(comp_value)
-            elif comp_key != "not" and isinstance(comp_value, list):
+            elif comp_key in ("allOf", "oneOf", "anyOf") and isinstance(
+                comp_value, list
+            ):
                 # Others apply to an array of schemas
                 valid_items = [s for s in comp_value if isinstance(s, (bool, dict))]
                 if valid_items:

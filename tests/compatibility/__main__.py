@@ -51,13 +51,40 @@ class Results:
         return "supported"
 
 
+def report_rows(results: Results, matrix: list[dict]) -> list[dict]:
+    """Return independent outcomes for every referenced test node."""
+    rows = []
+    for row in matrix:
+        node_statuses = {node: results.status(node) for node in row["nodes"]}
+        statuses = set(node_statuses.values())
+        if not statuses:
+            status = "unverified"
+        else:
+            status = next(
+                (
+                    value
+                    for value in (
+                        "failed",
+                        "not-collected",
+                        "not-run",
+                        "skipped",
+                        "unsupported",
+                    )
+                    if value in statuses
+                ),
+                "supported",
+            )
+        rows.append({**row, "node_statuses": node_statuses, "status": status})
+    return rows
+
+
 def main() -> int:
     """Run every referenced node once and emit the scoped results."""
     results = Results()
     nodes = sorted({node for row in MATRIX for node in row["nodes"]})
     with redirect_stdout(sys.stderr):
         code = pytest.main(["-o", "addopts=", "-q", *nodes], plugins=[results])
-    rows = [{**row, "status": results.status(row["nodes"][0])} for row in MATRIX]
+    rows = report_rows(results, MATRIX)
     print(json.dumps(rows, indent=2))  # noqa: T201
     incomplete = any(row["status"] in {"not-collected", "not-run"} for row in rows)
     return int(code) or int(incomplete)

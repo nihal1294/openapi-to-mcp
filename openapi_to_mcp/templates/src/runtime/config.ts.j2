@@ -6,6 +6,7 @@ import {
 
 export const PLACEHOLDER_BASE_URL = 'YOUR_API_BASE_URL_HERE';
 // Validate critical runtime config at import time so invalid deployments fail fast.
+export const MCP_ALLOWED_SERVER_ORIGINS = parseAllowedServerOrigins();
 export const TARGET_API_BASE_URL = parseBaseUrlEnv();
 export const TARGET_API_AUTH_HEADER = process.env.TARGET_API_AUTH_HEADER;
 
@@ -113,9 +114,30 @@ export const AUDIT_REDACT_RESPONSE_BODY_PATHS = parseCsvEnv(
   'MCP_AUDIT_REDACT_RESPONSE_BODY_PATHS'
 );
 
+function parseAllowedServerOrigins(): string[] {
+  const raw = process.env.MCP_ALLOWED_SERVER_ORIGINS?.trim();
+  if (!raw) return [];
+  return raw.split(',').map((item) => {
+    const origin = item.trim();
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      throw new Error('MCP_ALLOWED_SERVER_ORIGINS must contain exact HTTP(S) origins.');
+    }
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+        parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash ||
+        origin !== parsed.origin) {
+      throw new Error('MCP_ALLOWED_SERVER_ORIGINS must contain exact HTTP(S) origins.');
+    }
+    return parsed.origin;
+  });
+}
+
 function parseBaseUrlEnv(): string {
   const raw = process.env.TARGET_API_BASE_URL?.trim() || '';
   if (!raw || raw === PLACEHOLDER_BASE_URL) {
+    if (MCP_ALLOWED_SERVER_ORIGINS.length) return '';
     throw new Error('TARGET_API_BASE_URL must be set to an absolute http(s) URL.');
   }
   let parsed: URL;

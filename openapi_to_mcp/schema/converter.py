@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from openapi_to_mcp.common.exceptions import SchemaError
 from openapi_to_mcp.schema.dialects import check_schema_dialects
+from openapi_to_mcp.schema.fidelity import check_schema_fidelity
 from openapi_to_mcp.schema.handlers.array_schema import ArraySchemaHandler
 from openapi_to_mcp.schema.handlers.base import INTERNAL_CYCLIC_REFERENCE_MARKER
 from openapi_to_mcp.schema.handlers.common import CommonSchemaHandler
@@ -16,6 +17,7 @@ from openapi_to_mcp.schema.handlers.string_schema import StringSchemaHandler
 
 if TYPE_CHECKING:
     from openapi_to_mcp.schema.handlers.base import SchemaHandler
+    from openapi_to_mcp.schema.registry import SchemaRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,8 @@ class SchemaConverter:
         """
         self._full_spec = full_spec
         self._ref_stack: list[str] = []
+        self.root_schema: object = None
+        self.registry: SchemaRegistry | None = None
         self._raise_on_error = raise_on_error
         self.direction = "request"
 
@@ -123,6 +127,12 @@ class SchemaConverter:
             )
             return {}
 
+        if self.registry is not None and "$dynamicRef" in openapi_schema:
+            openapi_schema = {
+                ("$ref" if key == "$dynamicRef" else key): value
+                for key, value in openapi_schema.items()
+            }
+
         if (
             "$ref" in openapi_schema
             and len(openapi_schema) > 1
@@ -148,18 +158,23 @@ class SchemaConverter:
             {"$ref": schema["$ref"]}, include_internal_markers=include_internal_markers
         )
         siblings = self.convert({k: v for k, v in schema.items() if k != "$ref"})
+        if self.registry is not None:
+            # Keep sibling applicators in the same evaluation scope as the reference.
+            return {**target, **siblings}
         annotations = ("title", "description", "readOnly", "writeOnly", "deprecated")
         if siblings.keys() <= {*annotations, "default", "examples"}:
             return {**target, **siblings}
 
-        # Even disjoint keys can interact if flattened, e.g. additionalProperties
-        # in the target must not see properties declared alongside the reference.
-        # Keep branch-specific defaults and examples scoped to their own schemas.
-        result: dict[str, Any] = {"allOf": [target, siblings]}
-        for branch in (target, siblings):
-            for key in (*annotations, "type"):
-                if key in branch:
-                    result[key] = branch[key]
+        # Keep the referenced schema in its own applicator so its
+        # additionalProperties cannot see sibling properties. Sibling
+        # unevaluated keywords must remain outside that applicator to observe
+        # annotations from the referenced schema and sibling allOf branches.
+        result: dict[str, Any] = {
+            key: target[key] for key in (*annotations, "type") if key in target
+        }
+        result.update(siblings)
+        sibling_all_of = result.pop("allOf", [])
+        result["allOf"] = [target, *sibling_all_of]
         if target.pop(INTERNAL_CYCLIC_REFERENCE_MARKER, False):
             result[INTERNAL_CYCLIC_REFERENCE_MARKER] = True
         return result
@@ -261,8 +276,10 @@ def openapi_schema_to_json_schema(
         The converted JSON Schema.
     """
     check_schema_dialects(openapi_schema, full_spec)
+    check_schema_fidelity(openapi_schema, full_spec, reject_recursive=raise_on_error)
     converter = SchemaConverter(full_spec, raise_on_error=raise_on_error)
     if direction not in ("request", "response"):
         raise ValueError("direction must be request or response")
     converter.direction = direction
+    converter.root_schema = openapi_schema
     return converter.convert(openapi_schema)

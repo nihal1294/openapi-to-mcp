@@ -2,7 +2,10 @@
 
 import logging
 from abc import ABC, abstractmethod
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from openapi_to_mcp.schema.registry import SchemaRegistry
 
 logger = logging.getLogger(__name__)
 INTERNAL_CYCLIC_REFERENCE_MARKER = "_is_cyclic_reference"
@@ -24,6 +27,8 @@ class SchemaConverterProtocol(Protocol):
     """
 
     direction: str
+    root_schema: object
+    registry: SchemaRegistry | None
 
     @property
     def is_modern_openapi(self) -> bool:

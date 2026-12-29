@@ -43,6 +43,7 @@ RUNTIME_TEMPLATE_NAMES = (
     "response",
     "response_body",
     "serialization",
+    "servers",
     "tool_access",
     "validation",
 )

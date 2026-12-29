@@ -31,8 +31,12 @@ class DiffAnalyzer:
         after_options: dict[str, Any] | None = None,
     ) -> DiffReport:
         """Return a report of meaningful MCP-surface changes."""
-        before_tools = build_tool_surfaces(self.before_spec, **(before_options or {}))
-        after_tools = build_tool_surfaces(self.after_spec, **(after_options or {}))
+        before_settings = dict(before_options or {})
+        after_settings = dict(after_options or {})
+        before_settings.setdefault("document_url", _source_url(before_source))
+        after_settings.setdefault("document_url", _source_url(after_source))
+        before_tools = build_tool_surfaces(self.before_spec, **before_settings)
+        after_tools = build_tool_surfaces(self.after_spec, **after_settings)
         before_by_op = {tool.operation_key: tool for tool in before_tools.values()}
         after_by_op = {tool.operation_key: tool for tool in after_tools.values()}
         report = DiffReport(before_source=before_source, after_source=after_source)
@@ -155,6 +159,39 @@ class DiffAnalyzer:
             self._record_contract_change(
                 report, operation, "auth_changed", before, after
             )
+            self._record_runtime_change(report, operation, before, after)
+
+    def _record_runtime_change(
+        self,
+        report: DiffReport,
+        operation: tuple[str, str],
+        before: ToolSurface,
+        after: ToolSurface,
+    ) -> None:
+        left, right = before.runtime or {}, after.runtime or {}
+        changed = [
+            key
+            for key in (
+                "server",
+                "parameters",
+                "requestBody",
+                "responses",
+                "responseHeaders",
+            )
+            if canonicalize({key: left[key]} if key in left else {})
+            != canonicalize({key: right[key]} if key in right else {})
+        ]
+        if changed:
+            report.add(
+                DiffChange(
+                    code="runtime_changed",
+                    impact="review",
+                    message="The tool's request, response, or server behavior changed.",
+                    location=_format_operation(operation),
+                    hint="Review the changed runtime settings and upstream behavior.",
+                    details={"fields": changed},
+                )
+            )
 
     def _record_contract_change(
         self,
@@ -177,6 +214,11 @@ class DiffAnalyzer:
                 hint=hint,
             )
         )
+
+
+def _source_url(source: str) -> str | None:
+    """Use HTTP source locations as bases, leaving other display labels alone."""
+    return source if source.lower().startswith(("http://", "https://")) else None
 
 
 def _auth_contract(surface: ToolSurface) -> dict[str, object]:

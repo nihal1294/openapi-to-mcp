@@ -54,7 +54,9 @@ _OBJECT_KEYWORDS = frozenset(
         "dependentSchemas",
     }
 )
-_ARRAY_KEYWORDS = frozenset({"items", "minItems", "maxItems", "uniqueItems"})
+_ARRAY_KEYWORDS = frozenset(
+    {"items", "prefixItems", "minItems", "maxItems", "uniqueItems"}
+)
 _STRING_KEYWORDS = frozenset({"minLength", "maxLength", "pattern"})
 _NUMBER_KEYWORDS = frozenset(
     {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"}
@@ -324,7 +326,13 @@ def _has_unsafe_conversion(  # noqa: C901, PLR0911, PLR0912
         key not in _SUPPORTED_KEYWORDS and not key.startswith("x-") for key in schema
     ):
         return True
-    if schema.get("writeOnly") is True and not directional:
+    if schema.get("writeOnly") is True and not (directional or modern):
+        return True
+    if "prefixItems" in schema and (
+        not modern
+        or not isinstance(schema["prefixItems"], list)
+        or not schema["prefixItems"]
+    ):
         return True
     if not _valid_object_constraints(schema):
         return True
@@ -451,6 +459,8 @@ def _property_schemas(schema: dict[str, Any]) -> list[object]:
         for key in ("items", "additionalProperties", "propertyNames")
         if key in schema
     )
+    if isinstance(schema.get("prefixItems"), list):
+        children.extend(schema["prefixItems"])
     return children
 
 

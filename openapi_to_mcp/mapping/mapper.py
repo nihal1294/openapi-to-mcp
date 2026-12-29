@@ -8,12 +8,16 @@ from typing import TYPE_CHECKING, Any
 from openapi_to_mcp.common import MappingError, SchemaError
 from openapi_to_mcp.common.error_policy import ErrorMode, resolve_error_mode
 from openapi_to_mcp.common.exceptions import PolicyConfigError
-from openapi_to_mcp.common.form_media import normalize_form_media, resolve_local
+from openapi_to_mcp.common.form_media import (
+    normalize_form_media,
+    resolve_local,
+    schema_kind,
+)
 from openapi_to_mcp.common.openapi_compatibility import (
     format_openapi_finding,
     openapi_operation_findings,
 )
-from openapi_to_mcp.common.operations import iter_operations
+from openapi_to_mcp.common.operations import PathItemError, iter_operation_results
 from openapi_to_mcp.common.spec_compatibility import (
     format_swagger_finding,
     swagger_operation_findings,
@@ -24,6 +28,7 @@ from openapi_to_mcp.mapping.security import (
     operation_security,
     operation_security_schemes,
 )
+from openapi_to_mcp.mapping.servers import select_server
 from openapi_to_mcp.mapping.tool_description import build_tool_description
 from openapi_to_mcp.mapping.tool_examples import (
     add_media_example,
@@ -39,6 +44,7 @@ from openapi_to_mcp.schema.converter import (
     openapi_schema_to_json_schema,
 )
 from openapi_to_mcp.schema.handlers.reference import ReferenceHandler
+from openapi_to_mcp.schema.registry import SchemaRegistry
 
 if TYPE_CHECKING:
     from openapi_to_mcp.common.operations import OperationRef
@@ -59,6 +65,7 @@ class Mapper:
         on_schema_error: ErrorMode | None = None,
         policy_config: PolicyConfig | None = None,
         trace: list[dict[str, Any]] | None = None,
+        document_url: str | None = None,
     ) -> None:
         """
         Initialize the mapper with the loaded OpenAPI spec.
@@ -73,6 +80,7 @@ class Mapper:
         if not isinstance(spec, dict):
             err_msg = "Invalid OpenAPI specification provided to Mapper."
             raise MappingError(err_msg)
+        self.document_url = document_url
         self.trace = trace
         self._trace_row: dict[str, Any] | None = None
         self.spec = spec
@@ -86,7 +94,7 @@ class Mapper:
         self._tool_name_counts: dict[str, int] = {}
         self._used_tool_names: set[str] = set()
 
-    def map_tools(self) -> list[dict[str, Any]]:  # noqa: C901, PLR0915
+    def map_tools(self) -> list[dict[str, Any]]:  # noqa: C901, PLR0912, PLR0915
         """
         Iterate through the OpenAPI spec and generate MCP tool definitions.
 
@@ -107,7 +115,24 @@ class Mapper:
             err_msg = "Invalid 'paths' object in OpenAPI spec."
             raise MappingError(err_msg)
 
-        for operation_ref in iter_operations(self.spec):
+        for operation_ref in iter_operation_results(self.spec):
+            if isinstance(operation_ref, PathItemError):
+                self._trace_row = None
+                if self.trace is not None:
+                    self._trace_row = {
+                        "method": "PATH",
+                        "path": operation_ref.path,
+                        "source_location": f"paths.{operation_ref.path}",
+                        "provisional_name": None,
+                        "final_name": None,
+                        "status": "skipped",
+                        "decisions": [],
+                    }
+                    self.trace.append(self._trace_row)
+                self._handle_mapping_error(
+                    "PATH", operation_ref.path, operation_ref.error
+                )
+                continue
             path = operation_ref.path
             path_item = operation_ref.path_item
             method = operation_ref.method
@@ -163,6 +188,19 @@ class Mapper:
                     operation,
                     merged_parameters,
                 )
+                try:
+                    server = select_server(
+                        self.spec, path_item, operation, document_url=self.document_url
+                    )
+                except MappingError, ValueError:
+                    selected, _ = selection_decision(
+                        tool_definition, self.policy_config
+                    )
+                    if selected:
+                        raise
+                else:
+                    if server is not None:
+                        tool_definition["_original_server"] = server
                 if row is not None:
                     row["provisional_name"] = tool_definition["name"]
                 self._raise_if_unsupported_swagger(
@@ -382,7 +420,10 @@ class Mapper:
         )
 
     def _process_parameters(  # noqa: C901
-        self, parameters: list[dict[str, Any]], input_schema: dict[str, Any]
+        self,
+        parameters: list[dict[str, Any]],
+        input_schema: dict[str, Any],
+        registry: SchemaRegistry | None = None,
     ) -> list[dict[str, Any]]:
         """
         Process OpenAPI parameters and update the input schema.
@@ -394,6 +435,11 @@ class Mapper:
         Returns:
             List of processed parameter metadata.
         """
+        from openapi_to_mcp.mapping.parameters import (  # noqa: PLC0415
+            apply_bracket_form_profile,
+            validate_parameter,
+        )
+
         processed_params: list[dict[str, Any]] = []
         if not isinstance(parameters, list):
             return processed_params
@@ -408,8 +454,6 @@ class Mapper:
                     if "swagger" in self.spec
                     else resolve_local(self.spec, param)
                 )
-                if not isinstance(param, dict):
-                    continue
 
             param_name = param.get("name")
             param_in = param.get("in")
@@ -424,16 +468,22 @@ class Mapper:
 
             media_type = None
             form_metadata = None
-            if param_in == "querystring":
+            if "swagger" not in self.spec:
+                validate_parameter(param, openapi_version=self.spec.get("openapi"))
+            if param_in == "querystring" or "content" in param:
                 media_type, media = next(iter(param["content"].items()))
                 media = resolve_local(self.spec, media)
-                param_schema_openapi = media["schema"]
+                param_schema_openapi = media.get("schema", {})
                 if media_type == "application/x-www-form-urlencoded":
                     form_metadata = normalize_form_media(self.spec, media)
             else:
                 param_schema_openapi = param.get("schema", {})
-            param_schema_json = openapi_schema_to_json_schema(
-                param_schema_openapi, self.spec, raise_on_error=True
+            param_schema_json = (
+                registry.convert(param_schema_openapi)
+                if registry is not None
+                else openapi_schema_to_json_schema(
+                    param_schema_openapi, self.spec, raise_on_error=True
+                )
             )
 
             if "description" in param:
@@ -452,19 +502,24 @@ class Mapper:
                     "style": param.get("style"),
                     "explode": param.get("explode"),
                     "allow_reserved": param.get("allowReserved"),
+                    "_schema_type": schema_kind(param_schema_json),
                     **(
                         {"content_type": media_type, "form": form_metadata}
                         if param_in == "querystring"
+                        else {"content_type": media_type}
+                        if media_type
                         else {}
                     ),
                 }
             )
+        apply_bracket_form_profile(processed_params)
         return processed_params
 
     def _process_request_body(  # noqa: C901
         self,
         request_body_maybe_ref: dict[str, Any] | None,
         input_schema: dict[str, Any],
+        registry: SchemaRegistry | None = None,
     ) -> dict[str, Any] | None:
         """
         Process the OpenAPI requestBody and update the input schema.
@@ -512,8 +567,12 @@ class Mapper:
                 )
 
         if primary_content_type and isinstance(body_schema_openapi, (bool, dict)):
-            body_schema_json = openapi_schema_to_json_schema(
-                body_schema_openapi, self.spec, raise_on_error=True
+            body_schema_json = (
+                registry.convert(body_schema_openapi)
+                if registry is not None
+                else openapi_schema_to_json_schema(
+                    body_schema_openapi, self.spec, raise_on_error=True
+                )
             )
             if isinstance(primary_media, dict):
                 add_media_example(primary_media, body_schema_json, self._resolve_ref)
@@ -575,12 +634,14 @@ class Mapper:
             "required": [],
         }
 
-        processed_params = self._process_parameters(parameters, input_schema)
+        registry = SchemaRegistry(self.spec)
+        processed_params = self._process_parameters(parameters, input_schema, registry)
 
         request_body_maybe_ref = operation.get("requestBody")
         processed_request_body = self._process_request_body(
-            request_body_maybe_ref, input_schema
+            request_body_maybe_ref, input_schema, registry
         )
+        registry.attach(input_schema)
 
         security_requirements = self._get_operation_security(operation)
         security_schemes = self._build_security_schemes_for_operation(
@@ -606,6 +667,19 @@ class Mapper:
             "_original_security": security_requirements,
             "_original_security_schemes": security_schemes,
         }
+        from openapi_to_mcp.mapping.tool_headers import apply_tool_headers  # noqa: PLC0415
+
+        try:
+            apply_tool_headers(
+                input_schema,
+                operation.get("x-mcp-headers"),
+                processed_params,
+                security_schemes,
+            )
+        except MappingError:
+            selected, _ = selection_decision(tool_definition, self.policy_config)
+            if selected:
+                raise
         annotations = derive_tool_annotations(method)
         if annotations:
             tool_definition["annotations"] = annotations
