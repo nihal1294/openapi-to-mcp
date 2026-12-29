@@ -20,6 +20,7 @@ from openapi_to_mcp.cli import cli
 from tests.integration.http_health_support import running_server
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -180,9 +181,15 @@ def _spec() -> dict:
 def project(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
 ) -> tuple[Path, str]:
+    return build_transport(request.param, tmp_path_factory, _spec())
+
+
+def build_transport(
+    transport: str, tmp_path_factory: pytest.TempPathFactory, document: dict
+) -> tuple[Path, str]:
     root = tmp_path_factory.mktemp("output-transport")
     spec = root / "spec.json"
-    spec.write_text(json.dumps(_spec()), encoding="utf-8")
+    spec.write_text(json.dumps(document), encoding="utf-8")
     output = root / "generated"
     result = CliRunner().invoke(
         cli,
@@ -193,7 +200,7 @@ def project(
             "--output-dir",
             str(output),
             "--transport",
-            request.param,
+            transport,
         ],
     )
     assert result.exit_code == 0, result.output
@@ -212,7 +219,7 @@ def project(
             timeout=120,
         )
         assert run.returncode == 0, run.stdout + run.stderr
-    return output, request.param
+    return output, transport
 
 
 class Upstream(BaseHTTPRequestHandler):
@@ -320,8 +327,16 @@ def _exercise(rpc: object) -> None:
 
 
 def test_output_schema_on_transport(project: tuple[Path, str]) -> None:
+    exercise_transport(project, Upstream, _exercise)
+
+
+def exercise_transport(
+    project: tuple[Path, str],
+    handler: type[BaseHTTPRequestHandler],
+    exercise: Callable[[Callable[[str, dict], dict]], None],
+) -> None:
     output, transport = project
-    upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=upstream.serve_forever, daemon=True)
     thread.start()
     url = f"http://127.0.0.1:{upstream.server_port}"
@@ -379,7 +394,7 @@ def test_output_schema_on_transport(project: tuple[Path, str]) -> None:
                     + "\n"
                 )
                 process.stdin.flush()
-                _exercise(rpc)
+                exercise(rpc)
             finally:
                 process.terminate()
                 process.communicate(timeout=5)
@@ -408,7 +423,7 @@ def test_output_schema_on_transport(project: tuple[Path, str]) -> None:
                     return response.json()["result"]
 
                 rpc("initialize", init)
-                _exercise(rpc)
+                exercise(rpc)
     finally:
         upstream.shutdown()
         upstream.server_close()
