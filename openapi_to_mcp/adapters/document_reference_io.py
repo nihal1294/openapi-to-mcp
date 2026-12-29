@@ -13,6 +13,7 @@ MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 8 * 1024 * 1024
 MAX_DOCUMENTS = 32
 MAX_REFERENCE_DEPTH = 16
+MAX_POINTER_DEPTH = 256
 
 
 def reference_target(ref: str, current: Path, root: Path) -> tuple[Path, str]:
@@ -83,7 +84,10 @@ def ensure_pointer(document: object, fragment: str, ref: str) -> object:
     current = document
     if not fragment:
         return current
-    for encoded_token in fragment[1:].split("/"):
+    tokens = fragment[1:].split("/")
+    if len(tokens) > MAX_POINTER_DEPTH:
+        raise SpecLoaderError("Reference pointer exceeds the depth limit.")
+    for encoded_token in tokens:
         token = encoded_token.replace("~1", "/").replace("~0", "~")
         try:
             if isinstance(current, dict):

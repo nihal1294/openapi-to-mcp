@@ -50,6 +50,16 @@ _OBJECT_KEYS = MAP_KEYS | {
 }
 
 
+def is_openapi_document(document: object) -> bool:
+    """Distinguish an OpenAPI document from a schema with custom annotations."""
+    if not isinstance(document, dict) or not isinstance(document.get("info"), dict):
+        return False
+    version = document.get("openapi")
+    return (
+        isinstance(version, str) and version.startswith(("3.0.", "3.1.", "3.2."))
+    ) or document.get("swagger") == "2.0"
+
+
 def children(node: dict[str, Any], role: str) -> list[tuple[object, str]]:
     """Return only reference-bearing children, with their semantic context."""
     if role == "schema":

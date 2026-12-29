@@ -12,7 +12,10 @@ from openapi_to_mcp.adapters.document_reference_anchors import (
     anchor_index,
     anchor_pointer,
 )
-from openapi_to_mcp.adapters.document_reference_context import children
+from openapi_to_mcp.adapters.document_reference_context import (
+    children,
+    is_openapi_document,
+)
 from openapi_to_mcp.adapters.document_reference_io import (
     MAX_DOCUMENT_BYTES,
     MAX_DOCUMENTS,
@@ -24,6 +27,7 @@ from openapi_to_mcp.adapters.document_reference_io import (
     resolve_source_root,
     validate_self_identity,
 )
+from openapi_to_mcp.adapters.document_reference_scope import check_fragment_scope
 from openapi_to_mcp.adapters.document_reference_yaml import (
     detach_aliases,
     load_yaml_document,
@@ -87,10 +91,6 @@ class DocumentBundler:
         return hashlib.sha256(str(path.relative_to(self.root)).encode()).hexdigest()
 
     def _load(self, path: Path) -> None:
-        if path in self.active:
-            raise SpecLoaderError(
-                "Cyclic references between documents are unsupported."
-            )
         if path in self.documents:
             return
         if len(self.documents) >= MAX_DOCUMENTS:
@@ -105,7 +105,7 @@ class DocumentBundler:
             raise SpecLoaderError(f"Invalid reference document: {path.name}") from exc
         if not isinstance(document, (dict, list, bool)):
             raise SpecLoaderError(f"Invalid reference document: {path.name}")
-        if isinstance(document, dict) and "openapi" in document:
+        if isinstance(document, dict) and is_openapi_document(document):
             validate_self_identity(document, path, self.root)
         self.documents[path] = document
         self.digests[self._key(path)] = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -188,6 +188,9 @@ class DocumentBundler:
             if target not in self.anchors:
                 self.anchors[target] = anchor_index(self.documents[target])
             fragment = anchor_pointer(self.anchors[target], fragment)
+        check_fragment_scope(
+            self.documents[target], fragment, role, self.documents[self.source]
+        )
         target_node = ensure_pointer(self.documents[target], fragment, ref)
         prefix = "" if target == self.source else f"/{_BUNDLE_KEY}/{self._key(target)}"
         node["$ref"] = "#" + quote(prefix + fragment, safe="/~")
