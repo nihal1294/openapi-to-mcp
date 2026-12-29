@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import urllib.request
 from copy import deepcopy
 
 import pytest
@@ -90,7 +91,7 @@ def test_malformed_breaking_maintenance_is_not_ignored(monkeypatch) -> None:
 def test_pypi_verification_requires_exact_original_distributions(monkeypatch) -> None:
     payload = {"urls": [{"filename": "project.whl", "digests": {"sha256": "abc"}}]}
     monkeypatch.setattr(
-        automation.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *_args, **_kwargs: io.BytesIO(json.dumps(payload).encode()),
     )
