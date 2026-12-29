@@ -9,14 +9,12 @@ import requests
 import yaml
 
 from openapi_to_mcp.adapters.document_reference_bundle import DocumentBundler
-from openapi_to_mcp.adapters.document_reference_io import (
-    MAX_DOCUMENT_BYTES,
-    read_document,
-)
+from openapi_to_mcp.adapters.document_reference_io import read_document
 from openapi_to_mcp.adapters.document_reference_local_anchors import (
     normalize_local_schema_anchors,
 )
 from openapi_to_mcp.adapters.document_reference_validation import validate_spec
+from openapi_to_mcp.adapters.document_reference_yaml import load_yaml_document
 from openapi_to_mcp.common.exceptions import SpecLoaderError
 
 logger = logging.getLogger(__name__)
@@ -162,13 +160,8 @@ class SpecLoader:
             raise SpecLoaderError(err_msg)
 
         try:
-            if (
-                self._reference_root is not None
-                and len(self._content.encode("utf-8")) > MAX_DOCUMENT_BYTES
-            ):
-                raise SpecLoaderError("OpenAPI document exceeds the size limit.")  # noqa: TRY301
             logger.debug("Parsing spec content (YAML/JSON).")
-            self.spec = yaml.safe_load(self._content)
+            self.spec = load_yaml_document(self._content)
             if not isinstance(self.spec, dict):
                 err_msg = "Parsed specification is not a valid dictionary structure."
                 exception = SpecLoaderError(err_msg)
@@ -179,7 +172,9 @@ class SpecLoader:
             if reference_root is not None:
                 bundler = DocumentBundler(self.source, reference_root)
                 self.spec = bundler.bundle(
-                    self.spec, source_size=len(self._content.encode("utf-8"))
+                    self.spec,
+                    source_size=len(self._content.encode("utf-8")),
+                    _detached=True,
                 )
                 self._reference_digests = bundler.digests
             else:

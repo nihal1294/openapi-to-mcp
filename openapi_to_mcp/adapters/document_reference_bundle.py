@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import os
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import yaml
@@ -23,9 +21,17 @@ from openapi_to_mcp.adapters.document_reference_io import (
     ensure_pointer,
     read_document,
     reference_target,
+    resolve_source_root,
     validate_self_identity,
 )
+from openapi_to_mcp.adapters.document_reference_yaml import (
+    detach_aliases,
+    load_yaml_document,
+)
 from openapi_to_mcp.common.exceptions import SpecLoaderError
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _MAX_NESTING = 256
 _MAX_NODES = 100_000
@@ -43,20 +49,7 @@ class DocumentBundler:
     """Rewrite local multi-document references into a single document."""
 
     def __init__(self, source: str, root: str) -> None:
-        root_path = Path(os.path.abspath(root))  # noqa: PTH100
-        self.root = root_path.resolve(strict=True)
-        if not self.root.is_dir() or source.startswith(("http://", "https://")):
-            raise SpecLoaderError(
-                "Reference root requires a local source and directory."
-            )
-        source_path = Path(os.path.abspath(source))  # noqa: PTH100
-        self.source = (
-            self.root / source_path.relative_to(root_path)
-            if source_path.is_relative_to(root_path)
-            else source_path
-        )
-        if not self.source.is_relative_to(self.root):
-            raise SpecLoaderError("OpenAPI source must be inside the reference root.")
+        self.root, self.source = resolve_source_root(source, root)
         self.documents: dict[Path, Any] = {}
         self.digests: dict[str, str] = {}
         self.total_bytes = 0
@@ -66,11 +59,15 @@ class DocumentBundler:
         self.visited_nodes = 0
         self.anchors: dict[Path, dict[str, list[str]]] = {}
 
-    def bundle(self, spec: dict[str, Any], *, source_size: int = 0) -> dict[str, Any]:
+    def bundle(
+        self, spec: dict[str, Any], *, source_size: int = 0, _detached: bool = False
+    ) -> dict[str, Any]:
         """Return the transformed spec, preserving top-level metadata."""
         if source_size > MAX_DOCUMENT_BYTES:
             raise SpecLoaderError("OpenAPI document exceeds the size limit.")
         self.total_bytes = source_size
+        if not _detached:
+            spec = detach_aliases(spec)
         validate_self_identity(spec, self.source, self.root)
         if _BUNDLE_KEY in spec:
             raise SpecLoaderError(f"Reserved extension already present: {_BUNDLE_KEY}")
@@ -103,7 +100,7 @@ class DocumentBundler:
         if self.total_bytes > MAX_TOTAL_BYTES:
             raise SpecLoaderError("Reference documents exceed the total size limit.")
         try:
-            document = yaml.safe_load(text)
+            document = load_yaml_document(text)
         except yaml.YAMLError as exc:
             raise SpecLoaderError(f"Invalid reference document: {path.name}") from exc
         if not isinstance(document, (dict, list, bool)):

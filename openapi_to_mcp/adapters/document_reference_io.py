@@ -113,3 +113,20 @@ def validate_self_identity(spec: dict, path: Path, root: Path) -> None:
         raise SpecLoaderError(
             "Unsupported OpenAPI $self identity; expected the source file itself."
         )
+
+
+def resolve_source_root(source: str, root: str) -> tuple[Path, Path]:
+    """Resolve the chosen root without following selected-source symlinks."""
+    root_path = Path(os.path.abspath(root))  # noqa: PTH100
+    resolved_root = root_path.resolve(strict=True)
+    if not resolved_root.is_dir() or source.startswith(("http://", "https://")):
+        raise SpecLoaderError("Reference root requires a local source and directory.")
+    source_path = Path(os.path.abspath(source))  # noqa: PTH100
+    selected = (
+        resolved_root / source_path.relative_to(root_path)
+        if source_path.is_relative_to(root_path)
+        else source_path
+    )
+    if not selected.is_relative_to(resolved_root):
+        raise SpecLoaderError("OpenAPI source must be inside the reference root.")
+    return resolved_root, selected

@@ -126,7 +126,8 @@ def test_source_size_is_limited_before_yaml_parse(tmp_path, monkeypatch) -> None
     monkeypatch.setenv("OPENAPI_MCP_REFERENCE_ROOT", str(tmp_path))
     monkeypatch.setattr(reference_io, "MAX_DOCUMENT_BYTES", 10)
     monkeypatch.setattr(
-        "yaml.safe_load", lambda _value: pytest.fail("unexpected YAML parse")
+        "openapi_to_mcp.adapters.spec_loader.load_yaml_document",
+        lambda _value: pytest.fail("unexpected YAML parse"),
     )
     with pytest.raises(SpecLoaderError, match="size limit"):
         SpecLoader(str(source)).load_and_validate()
