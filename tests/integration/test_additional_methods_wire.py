@@ -168,7 +168,7 @@ def test_wire_methods_and_request_data(tmp_path: Path, transport: str) -> None:
     ):
         actual, path, headers, body = request
         assert actual == method
-        assert path == "/items/42?q=a+b"
+        assert path == "/items/42?q=a%20b"
         assert headers["X-Test"] == "header"
         assert headers["Cookie"] == "session=cookie"
         assert headers["X-Api-Key"] == "secret"

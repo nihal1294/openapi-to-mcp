@@ -28,6 +28,7 @@ class ToolSurface:
     security_schemes: dict[str, dict[str, Any]]
     metadata: dict[str, Any] | None = None
     execution: dict[str, Any] | None = None
+    runtime: dict[str, Any] | None = None
 
     @property
     def operation_key(self) -> tuple[str, str]:
@@ -84,6 +85,17 @@ def build_tool_surfaces(
             execution={"execution": runtime_tools[tool["name"]]["execution"]}
             if "execution" in runtime_tools[tool["name"]]
             else {},
+            runtime={
+                key: runtime_tools[tool["name"]][key]
+                for key in (
+                    "server",
+                    "parameters",
+                    "requestBody",
+                    "responses",
+                    "responseHeaders",
+                )
+                if key in runtime_tools[tool["name"]]
+            },
         )
         for tool in prepared.public_tools
     }

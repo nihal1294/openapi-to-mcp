@@ -33,6 +33,7 @@ def write_query_spec(path: Path) -> Path:
             "name": "deep",
             "in": "query",
             "style": "deepObject",
+            "explode": True,
             "schema": {"type": "object", "properties": {"name": {"type": "string"}}},
         },
         {

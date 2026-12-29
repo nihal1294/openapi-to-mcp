@@ -1,0 +1,21 @@
+import { MCP_ALLOWED_SERVER_ORIGINS, TARGET_API_BASE_URL } from './config.js';
+import { createToolExecutionError } from './errors.js';
+import type { ToolRuntimeMetadata } from './generated.js';
+
+export function selectBaseURL(tool: ToolRuntimeMetadata): string {
+  if (TARGET_API_BASE_URL) return TARGET_API_BASE_URL;
+  const raw = tool.server?.url;
+  if (!raw || raw.startsWith('//') || /[?#\\\u0000-\u0020\u007f]/.test(raw)) {
+    throw createToolExecutionError('invalid_server_url', 'validation', false, 'The operation has no usable absolute server URL.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw createToolExecutionError('invalid_server_url', 'validation', false, 'The operation has no usable absolute server URL.');
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password || parsed.search || parsed.hash || !MCP_ALLOWED_SERVER_ORIGINS.includes(parsed.origin)) {
+    throw createToolExecutionError('server_not_allowed', 'validation', false, 'The operation server is not an allowed HTTP(S) origin.');
+  }
+  return raw;
+}

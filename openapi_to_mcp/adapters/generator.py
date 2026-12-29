@@ -36,10 +36,11 @@ RUNTIME_TEMPLATE_NAMES = (
     "response",
     "response_body",
     "serialization",
+    "servers",
     "tool_access",
     "validation",
 )
-HTTP_RUNTIME_TEMPLATE_NAMES = ("health",)
+HTTP_RUNTIME_TEMPLATE_NAMES = ("health", "tool_headers")
 CUSTOM_TEMPLATE_NAMES = ("tools",)
 
 

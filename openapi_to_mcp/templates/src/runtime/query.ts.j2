@@ -3,6 +3,8 @@ export interface QueryEntry {
   name: string;
   sourceName: string;
   value: string;
+  encodedValue?: string;
+  bracketForm?: boolean;
 }
 
 const PERCENT_TRIPLE = /%[0-9a-f]{2}/i;
@@ -15,6 +17,26 @@ export function addQueryEntry(
   sourceName = name
 ): void {
   entries.push({ name, sourceName, value: stringifyQueryValue(value), allowReserved });
+}
+
+export function addEncodedQueryEntry(
+  entries: QueryEntry[], name: string, value: string, sourceName = name, bracketForm = false
+): void {
+  entries.push({ name, sourceName, value: '', allowReserved: false, encodedValue: value, bracketForm });
+}
+
+export function encodeQueryToken(value: string, allowReserved = false): string {
+  return allowReserved ? encodeReserved(value) : encodeStandard(value);
+}
+
+export function encodeBracketFormToken(value: string): string {
+  return encodeURIComponent(value)
+    .replace(/%3a/gi, ':')
+    .replace(/%24/gi, '$')
+    .replace(/%2c/gi, ',')
+    .replace(/%20/g, '+')
+    .replace(/%5b/gi, '[')
+    .replace(/%5d/gi, ']');
 }
 
 export function clearQueryEntries(entries: QueryEntry[], name: string): void {
@@ -49,7 +71,7 @@ export function replaceSafeQueryEntries(
 
 export function serializeQueryEntries(entries: QueryEntry[]): string {
   return entries
-    .map((entry) => `${encodeStandard(entry.name)}=${encodeValue(entry)}`)
+    .map((entry) => `${entry.bracketForm ? encodeBracketFormToken(entry.name) : encodeStandard(entry.name)}=${entry.encodedValue ?? encodeValue(entry)}`)
     .join('&');
 }
 
@@ -72,24 +94,19 @@ function encodeReservedSegment(value: string): string {
     .replace(/%3f/gi, '?')
     .replace(/%40/gi, '@')
     .replace(/%24/gi, '$')
-    .replace(/%2c/gi, ',')
-    .replace(/%20/g, '+');
+    .replace(/%2c/gi, ',');
 }
 
 function encodeStandard(value: string): string {
-  return encodeURIComponent(value)
-    .replace(/%3a/gi, ':')
-    .replace(/%24/gi, '$')
-    .replace(/%2c/gi, ',')
-    .replace(/%20/g, '+')
-    .replace(/%5b/gi, '[')
-    .replace(/%5d/gi, ']');
+  return encodeURIComponent(value).replace(/[!'()*]/g, (character) =>
+    `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+  );
 }
 
 function removeNamedEntries(entries: QueryEntry[], name: string): void {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
-    if (entry?.sourceName === name) {
+    if (entry?.sourceName === name || entry?.name === name) {
       entries.splice(index, 1);
     }
   }

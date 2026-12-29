@@ -3,7 +3,7 @@
 import json
 import logging
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import rich_click as click
 
@@ -22,6 +22,12 @@ from openapi_to_mcp.common.exceptions import (
     PolicyConfigError,
     SchemaError,
     SpecLoaderError,
+)
+from openapi_to_mcp.common.operations import iter_operations
+from openapi_to_mcp.mapping.document_metadata import (
+    document_metadata,
+    example_metadata,
+    operation_metadata,
 )
 from openapi_to_mcp.mapping.preparation import prepare_tools
 
@@ -60,6 +66,11 @@ def catalog_sizes(tools: list[dict[str, Any]]) -> dict[str, Any]:
 def _quoted(value: object) -> str:
     """Quote input-derived text without emitting terminal control characters."""
     return json.dumps(value, ensure_ascii=True)
+
+
+def _render_metadata(report: dict[str, Any]) -> None:
+    if "document_metadata" in report:
+        click.echo(f"Document metadata: {_quoted(report['document_metadata'])}")
 
 
 def _decision_lines(decision: dict[str, Any]) -> list[str]:  # noqa: PLR0911
@@ -119,6 +130,118 @@ def _render_operations(rows: list[dict[str, Any]]) -> None:
                 click.echo(f"    mapping skipped: {_quoted(reason)}")
 
 
+def _referenced_examples(value: object) -> set[str]:  # noqa: C901
+    """Collect direct component example references without resolving remote data."""
+    names: set[str] = set()
+    pending = [value]
+    seen: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (dict, list)):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+        if isinstance(item, dict):
+            examples = item.get("examples")
+            if isinstance(examples, dict):
+                for example in examples.values():
+                    if not isinstance(example, dict):
+                        continue
+                    ref = example.get("$ref")
+                    prefix = "#/components/examples/"
+                    if isinstance(ref, str) and ref.startswith(prefix):
+                        tail = unquote(ref[len(prefix) :])
+                        if "/" not in tail:
+                            names.add(tail.replace("~1", "/").replace("~0", "~"))
+            pending.extend(
+                child
+                for key, child in item.items()
+                if key
+                not in {
+                    "examples",
+                    "example",
+                    "default",
+                    "enum",
+                    "const",
+                    "value",
+                    "dataValue",
+                    "serializedValue",
+                }
+            )
+        elif isinstance(item, list):
+            pending.extend(item)
+    return names
+
+
+def _metadata_report(  # noqa: PLR0913
+    spec: dict,
+    trace: list,
+    *,
+    include_document_metadata: bool,
+    metadata_extension: tuple[str, ...],
+    include_example_metadata: bool,
+    policy_filtered: bool = False,
+) -> dict:
+    metadata = document_metadata(
+        spec,
+        fields=frozenset({"info", "tags", "externalDocs"})
+        if include_document_metadata
+        else frozenset(),
+        extension_names=frozenset(metadata_extension),
+    )
+    selected = {row["source_location"] for row in trace if row["status"] == "selected"}
+    if policy_filtered and isinstance(metadata.get("tags"), list):
+        selected_tags = {
+            tag
+            for ref in iter_operations(spec)
+            if ref.location in selected and isinstance(ref.operation.get("tags"), list)
+            for tag in ref.operation["tags"]
+            if isinstance(tag, str)
+        }
+        metadata["tags"] = [
+            tag for tag in metadata["tags"] if tag.get("name") in selected_tags
+        ]
+    if include_document_metadata or metadata_extension:
+        metadata["operations"] = [
+            {
+                "tool": next(
+                    row["final_name"]
+                    for row in trace
+                    if row["source_location"] == ref.location
+                ),
+                "metadata": operation_metadata(
+                    ref.operation,
+                    fields=frozenset({"summary", "description", "tags", "externalDocs"})
+                    if include_document_metadata
+                    else frozenset(),
+                    extension_names=frozenset(metadata_extension),
+                ),
+            }
+            for ref in iter_operations(spec)
+            if ref.location in selected
+        ]
+    if include_example_metadata:
+        components = spec.get("components", {})
+        examples = (
+            components.get("examples", {}) if isinstance(components, dict) else {}
+        )
+        if isinstance(examples, dict):
+            names = set().union(
+                *(
+                    _referenced_examples(ref.operation)
+                    for ref in iter_operations(spec)
+                    if ref.location in selected
+                )
+            )
+            metadata["examples"] = {
+                name: example_metadata(value)
+                for name, value in examples.items()
+                if name in names and isinstance(name, str) and isinstance(value, dict)
+            }
+
+    return metadata
+
+
 @click.command()
 @add_options([*openapi_source_options, *mapping_options, *tool_metadata_options])
 @click.option(
@@ -129,6 +252,21 @@ def _render_operations(rows: list[dict[str, Any]]) -> None:
     show_default=True,
 )
 @click.option("--max-catalog-bytes", type=click.IntRange(min=0))
+@click.option(
+    "--include-document-metadata",
+    is_flag=True,
+    help="Include descriptive document and selected operation metadata.",
+)
+@click.option(
+    "--metadata-extension",
+    multiple=True,
+    help="Include a named root or selected-operation x-* extension.",
+)
+@click.option(
+    "--include-example-metadata",
+    is_flag=True,
+    help="Describe component example fields without their values.",
+)
 def preview(
     openapi_json: str,
     config: str | None,
@@ -137,6 +275,9 @@ def preview(
     **options: Any,  # noqa: ANN401
 ) -> None:
     """Preview generated public tools and their catalog size without generating files."""
+    include_document_metadata = options.pop("include_document_metadata")
+    metadata_extension = options.pop("metadata_extension")
+    include_example_metadata = options.pop("include_example_metadata")
     try:
         policy, values = load_policy_and_settings(options, config)
         behavior = GenerationBehavior(
@@ -155,7 +296,15 @@ def preview(
             raise
         finally:
             loader_logger.disabled = old_disabled
-        result = prepare_tools(spec, behavior=behavior, policy=policy, trace=True)
+        result = prepare_tools(
+            spec,
+            behavior=behavior,
+            policy=policy,
+            trace=True,
+            document_url=openapi_json
+            if openapi_json.startswith(("http://", "https://"))
+            else None,
+        )
         catalog = catalog_sizes(result.public_tools)
         report = {
             "schema_version": 1,
@@ -175,6 +324,15 @@ def preview(
             "tool_name_warnings": result.warnings,
             "catalog": catalog,
         }
+        if include_document_metadata or metadata_extension or include_example_metadata:
+            report["document_metadata"] = _metadata_report(
+                spec,
+                result.trace or [],
+                include_document_metadata=include_document_metadata,
+                metadata_extension=metadata_extension,
+                include_example_metadata=include_example_metadata,
+                policy_filtered=policy is not None,
+            )
         for warning in result.warnings:
             click.echo(f"Warning: {warning['message']}", err=True)
         if output_format == "json":
@@ -196,6 +354,7 @@ def preview(
                 "Component sizes are independent JSON values, not additive partitions."
             )
             _render_operations(result.trace or [])
+            _render_metadata(report)
         if max_catalog_bytes is not None and catalog["total_bytes"] > max_catalog_bytes:
             raise click.exceptions.Exit(2)
     except PolicyConfigError as error:

@@ -1,0 +1,30 @@
+[
+  {
+    "key": "oas-parameter-bytes-example",
+    "source": "https://spec.openapis.org/oas/v3.1.0.html#parameter-object",
+    "revision": "3.1.0",
+    "role": "generator",
+    "scope": "matrix, form, pipe-delimited and deep-object query example with captured escaping",
+    "component": "schema mapper",
+    "requirement_level": "parameter style and explode fields; bounded example",
+    "applicability": "applicable",
+    "reason": "OpenAPI 3.1.0 parameters with specified styles.",
+    "nodes": [
+      "tests/integration/test_parameter_styles_wire.py::test_parameter_styles_wire"
+    ]
+  },
+  {
+    "key": "mcp-http-mirrored-headers-example",
+    "source": "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#custom-headers-from-tool-parameters",
+    "revision": "2026-07-28",
+    "role": "generated server",
+    "scope": "x-mcp-header annotations, matching and mismatching HTTP headers, and redacted error responses",
+    "component": "generated TypeScript server",
+    "requirement_level": "x-mcp-header; bounded server-side example",
+    "applicability": "applicable",
+    "reason": "Explicit tool header mapping on Streamable HTTP.",
+    "nodes": [
+      "tests/integration/test_tool_headers_wire.py::test_mirrored_headers_on_modern_http"
+    ]
+  }
+]

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
+from openapi_to_mcp.common.exceptions import MappingError
 from openapi_to_mcp.common.form_media import (
     FormMediaError,
     normalize_form_media,
@@ -149,6 +150,11 @@ def openapi_operation_findings(  # noqa: C901, PLR0912, PLR0915
                     "in: querystring", f"{parameter_ref.location}.in", str(exc)
                 )
             )
+    if "swagger" not in spec:
+        for parameter_ref in parameters:
+            finding = _parameter_finding(spec, parameter_ref)
+            if finding is not None:
+                findings.append(finding)
     body = operation_ref.operation.get("requestBody")
     if body is not None:
         try:
@@ -173,6 +179,32 @@ def openapi_operation_findings(  # noqa: C901, PLR0912, PLR0915
                 )
             )
     return list(dict.fromkeys(findings))
+
+
+def _parameter_finding(
+    spec: dict[str, Any], parameter_ref: _ParameterRef
+) -> OpenAPIFinding | None:
+    from openapi_to_mcp.mapping.parameters import validate_parameter  # noqa: PLC0415
+
+    if parameter_ref.invalid_ref or parameter_ref.invalid_array_ref:
+        return None
+    parameter = parameter_ref.parameter
+    if parameter.get("in") not in (
+        "path",
+        "query",
+        "header",
+        "cookie",
+    ) or not parameter.get("name"):
+        return None
+    try:
+        resolved = dict(parameter)
+        schema = resolved.get("schema")
+        if isinstance(schema, dict) and "$ref" in schema:
+            resolved["schema"] = resolve_local_schema(spec, schema)
+        validate_parameter(resolved, openapi_version=spec.get("openapi"))
+    except (MappingError, ValueError) as exc:
+        return OpenAPIFinding("parameter", parameter_ref.location, str(exc))
+    return None
 
 
 def format_openapi_finding(finding: OpenAPIFinding) -> str:
