@@ -1,0 +1,72 @@
+[
+  {
+    "key": "mcp-progress-token-example",
+    "source": "https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/progress",
+    "revision": "2026-07-28",
+    "role": "generated server",
+    "scope": "custom handler progress notification carries the active request token on modern stdio",
+    "component": "generated TypeScript server",
+    "requirement_level": "MUST: reference a token for an active request; bounded example",
+    "applicability": "applicable",
+    "reason": "Configured handler emits progress for a request with a token.",
+    "nodes": [
+      "tests/integration/test_interaction_wire.py::test_interaction_wire[modern]"
+    ]
+  },
+  {
+    "key": "mcp-elicitation-resume-example",
+    "source": "https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation",
+    "revision": "2026-07-28",
+    "role": "generated server",
+    "scope": "form input request and resumed tool result, with replay rejected, on modern stdio",
+    "component": "generated TypeScript server",
+    "requirement_level": "feature example",
+    "applicability": "applicable",
+    "reason": "Configured interactive handler and client advertises elicitation.",
+    "nodes": [
+      "tests/integration/test_interaction_wire.py::test_interaction_wire[modern]"
+    ]
+  },
+  {
+    "key": "mcp-subscription-publisher-isolation",
+    "source": "https://modelcontextprotocol.io/specification/2026-07-28/server/resources#list-changed-notification",
+    "revision": "2026-07-28",
+    "role": "generated server",
+    "scope": "publisher isolation plus modern HTTP listen acknowledgment, filter echo, tool-change notification and stream cancellation",
+    "component": "generated TypeScript server",
+    "requirement_level": "subscription acknowledgment and filtered tool-change example; publisher isolation",
+    "applicability": "applicable",
+    "reason": "Configured publisher and modern HTTP subscription with tool-list filter.",
+    "nodes": [
+      "tests/integration/test_subscriptions.py::test_subscription_publisher_is_opt_in_and_isolated"
+    ]
+  },
+  {
+    "key": "mcp-http-mrtr-example",
+    "source": "https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr",
+    "revision": "2026-07-28",
+    "role": "generated server",
+    "scope": "HTTP input-required continuation, progress token and replay rejection",
+    "component": "generated TypeScript server",
+    "requirement_level": "multi round-trip request; bounded example",
+    "applicability": "applicable",
+    "reason": "Interactive handler and client elicitation capability.",
+    "nodes": [
+      "tests/integration/test_interaction_http.py::test_modern_http_continuation"
+    ]
+  },
+  {
+    "key": "mcp-http-logging-example",
+    "source": "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging",
+    "revision": "2026-07-28",
+    "role": "generated server",
+    "scope": "modern HTTP logging notifications gated by request configuration",
+    "component": "generated TypeScript server",
+    "requirement_level": "deprecated logging feature; bounded example",
+    "applicability": "applicable",
+    "reason": "Explicit handler logging and configured logging level.",
+    "nodes": [
+      "tests/integration/test_interaction_http.py::test_modern_http_logging"
+    ]
+  }
+]

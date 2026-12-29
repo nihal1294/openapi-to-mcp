@@ -22,6 +22,7 @@ import type { Catalog } from '../runtime/catalog.js';
 export function getCatalog(): Catalog {
   return {
     cacheHints: { 'tools/list': { ttlMs: 15000, cacheScope: 'public' } },
+    ...(process.env.TEST_DYNAMIC === 'events' ? { changes: { subscribe: () => () => {} } } : {}),
     ...(process.env.TEST_DYNAMIC === 'yes' ? { snapshot: () => ({}) } : {})
   };
 }
@@ -54,6 +55,7 @@ def hint_server(tmp_path_factory: pytest.TempPathFactory) -> Path:
     [
         ("no", 15000, "public"),
         ("yes", 0, "private"),
+        ("events", 0, "private"),
     ],
 )
 def test_client_cache_hints(

@@ -18,7 +18,7 @@ export function catalogHints(catalog: Catalog): CatalogHints {
       throw new TypeError('Invalid catalog cache hint.');
     }
     const list = method.endsWith('/list');
-    const scoped = Boolean(catalog.authorize || catalog.snapshot ||
+    const scoped = Boolean(catalog.authorize || catalog.snapshot || catalog.changes ||
       catalog.paginationScope || (list && catalog.pageSize) || TOOL_ACCESS_MODE !== 'off');
     if (scoped) {
       // Never permit reuse of a cursor, visibility decision or mutable snapshot.

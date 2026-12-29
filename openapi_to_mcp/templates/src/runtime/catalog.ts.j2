@@ -5,10 +5,15 @@ import {
 } from '@modelcontextprotocol/server';
 import { getRequestCallerContext, type RequestCallerContext } from './request_context.js';
 import type { CustomToolDefinition } from './generated.js';
-import { catalogEntries } from './catalog_entries.js';
+import { catalogEntries, registerLegacyResourceSubscriptions, type CatalogRegistrationOptions } from './catalog_entries.js';
 import { createCatalogPaginator } from './catalog_pagination.js';
 export { dynamicCatalogTools } from './catalog_entries.js';
 export { createCatalogPaginator } from './catalog_pagination.js';
+import {
+  type SubscriptionChange,
+  type SubscriptionConfig,
+  type SubscriptionPublisher,
+} from './subscriptions.js';
 
 type ResourceTemplate = ListResourceTemplatesResult['resourceTemplates'][number];
 
@@ -17,6 +22,9 @@ export type CatalogSnapshot = Pick<Catalog, 'resources' | 'templates' | 'prompts
   /** Revision must change whenever dynamic tools, their handlers or visibility change. */
   tools?: CustomToolDefinition[];
   toolsRevision?: string;
+};
+export type CatalogChangeSource = {
+  subscribe(listener: (change: SubscriptionChange) => void): () => void;
 };
 export interface CatalogCallContext { signal: AbortSignal; caller: RequestCallerContext }
 export interface CatalogAuthorizationContext {
@@ -42,8 +50,12 @@ export interface Catalog {
   pageSize?: number;
   /** Trusted application-owned session or principal binding for HTTP pagination. */
   paginationScope?: (caller: RequestCallerContext) => string;
+  /** Explicit application-owned change source; no global catalog store is created. */
+  changes?: CatalogChangeSource;
   /** Read the current catalog view for each list/read request. */
   snapshot?: () => CatalogSnapshot;
+  /** Channels explicitly approved by the application. */
+  subscriptions?: SubscriptionConfig;
 }
 
 const MAX_STRING = 4096;
@@ -62,10 +74,39 @@ export function catalogCapabilities(catalog: Catalog): ServerCapabilities {
   if (current.resources?.length || current.templates?.length || catalog.resourcesEnabled) result.resources = {};
   if (current.prompts?.length || catalog.promptsEnabled) result.prompts = {};
   if (current.templates?.some((item) => item.complete) || current.prompts?.some((item) => item.complete) || catalog.completionEnabled) result.completions = {};
+  const config = catalog.subscriptions;
+  if (config?.toolsListChanged) result.tools = { listChanged: true };
+  if (result.prompts && config?.promptsListChanged) result.prompts = { listChanged: true };
+  if (result.resources && config?.resourcesListChanged) result.resources = { listChanged: true };
+  if (result.resources && config?.resourceSubscriptions && (!catalog.authorize || config.resourceSubscriptionsAuthorized)) {
+    result.resources = { ...result.resources, subscribe: true };
+  }
   return result;
 }
 
-export function registerCatalog(server: Server, catalog: Catalog): void {
+export function bindCatalogChanges(
+  catalog: Catalog,
+  publisher: SubscriptionPublisher
+): () => void {
+  if (!catalog.changes) return () => {};
+  const publish = (operation: Promise<void>, channel: string): void => {
+    void operation.catch((error: unknown) => {
+      console.error(`Failed to publish ${channel} catalog subscription:`, error);
+    });
+  };
+  return catalog.changes.subscribe((change) => {
+    if (change.kind === 'tools') publish(publisher.notifyToolsChanged(), 'tools');
+    if (change.kind === 'prompts') publish(publisher.notifyPromptsChanged(), 'prompts');
+    if (change.kind === 'resources') publish(publisher.notifyResourcesChanged(), 'resources');
+    if (change.kind === 'resource') publish(publisher.notifyResourceUpdated(change.uri), 'resource');
+  });
+}
+
+export function registerCatalog(
+  server: Server,
+  catalog: Catalog,
+  options: CatalogRegistrationOptions = {}
+): void {
   const allowed = async (kind: CatalogKind, key: string, resource?: CatalogAuthorizationContext) => catalog.authorize ? await catalog.authorize(kind, key, getRequestCallerContext(), resource) : true;
   const page = createCatalogPaginator(catalog);
   const initial = catalogEntries(catalog);
@@ -102,6 +143,7 @@ export function registerCatalog(server: Server, catalog: Catalog): void {
       }
       throw new ResourceNotFoundError(uri);
     });
+    registerLegacyResourceSubscriptions(server, catalog, options);
   }
   if (hasPrompts) {
     server.setRequestHandler('prompts/list', async (request) => {

@@ -37,8 +37,10 @@ Only two generation targets exist:
 Both transports support the 2026-07-28 protocol and legacy 2025-era clients.
 Modern clients use per-request metadata and discovery; legacy clients initialize a
 session. HTTP modern requests do not use a session ID, while legacy HTTP uses
-stateful sessions. Generated servers advertise tools by default. Use the preserved
-[catalog](catalog.md) to configure resources, prompts and completion.
+stateful sessions. Generated servers advertise tools by default. Applications can opt in to
+[resources, prompts and completion](catalog.md), [interactive handlers](interactions.md)
+and [subscriptions](subscriptions.md). Each capability needs its own configuration
+and handlers. The SDK handles protocol negotiation and wire projection.
 
 The modern HTTP transport creates a protocol server per request and shares one
 process-local executor across those requests. Its concurrency, rate, retry and
