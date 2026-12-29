@@ -2,6 +2,9 @@
 
 from typing import Any
 
+from openapi_to_mcp.common import MappingError
+from openapi_to_mcp.common.form_media import FormMediaError, resolve_local
+
 
 def operation_security(
     spec: dict[str, Any], operation: dict[str, Any]
@@ -33,6 +36,26 @@ def operation_security_schemes(
         for name in requirement
         if isinstance(name, str)
     }
-    return {
-        name: schemes[name] for name in names if isinstance(schemes.get(name), dict)
-    }
+    resolved = {}
+    for name in names:
+        scheme = schemes.get(name)
+        if not isinstance(scheme, dict):
+            continue
+        if "$ref" in scheme:
+            try:
+                scheme = resolve_local(spec, scheme)
+            except FormMediaError as exc:
+                raise MappingError("Unresolvable security scheme reference.") from exc
+            kind = scheme.get("type")
+            if not isinstance(kind, str) or kind.lower() not in {
+                "apikey",
+                "http",
+                "oauth2",
+                "openidconnect",
+                "mutualtls",
+            }:
+                raise MappingError(
+                    "Security scheme reference does not resolve to a security scheme."
+                )
+        resolved[name] = scheme
+    return resolved

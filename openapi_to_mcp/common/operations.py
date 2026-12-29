@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import unquote
 
 from openapi_to_mcp.common.exceptions import MappingError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _FIXED_OPERATION_FIELDS = frozenset(
     {"get", "post", "put", "delete", "patch", "options", "head", "trace"}
@@ -25,25 +28,45 @@ class OperationRef:
     origin: Literal["fixed", "additional"]
 
 
+@dataclass(frozen=True)
+class PathItemError:
+    """A Path Item whose operations cannot be determined safely."""
+
+    path: str
+    error: MappingError
+
+
 def iter_operations(spec: dict[str, Any]) -> list[OperationRef]:
-    """Return fixed and OpenAPI 3.2 operation declarations in source order."""
+    """Return the operation inventory or raise on an invalid Path Item."""
+    operations: list[OperationRef] = []
+    for item in iter_operation_results(spec):
+        if isinstance(item, PathItemError):
+            raise item.error
+        operations.append(item)
+    return operations
+
+
+def iter_operation_results(
+    spec: dict[str, Any],
+) -> Iterator[OperationRef | PathItemError]:
+    """Yield operations and Path Item failures in source order."""
     paths = spec.get("paths", {})
     if not isinstance(paths, dict):
-        return []
-
-    operations: list[OperationRef] = []
+        return
     supports_openapi_32_operations = _uses_openapi_32_operations(spec)
     for path, path_item in paths.items():
         if not isinstance(path, str) or not isinstance(path_item, dict):
             continue
-        operations.extend(
-            _path_operations(
-                path,
-                _resolve_path_item(spec, path_item),
-                supports_openapi_32_operations=supports_openapi_32_operations,
-            )
+        try:
+            resolved = _resolve_path_item(spec, path_item)
+        except MappingError as exc:
+            yield PathItemError(path, exc)
+            continue
+        yield from _path_operations(
+            path,
+            resolved,
+            supports_openapi_32_operations=supports_openapi_32_operations,
         )
-    return operations
 
 
 def _path_operations(

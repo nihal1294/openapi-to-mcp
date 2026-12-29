@@ -13,6 +13,9 @@ from openapi_to_mcp.adapters.document_reference_io import (
     MAX_DOCUMENT_BYTES,
     read_document,
 )
+from openapi_to_mcp.adapters.document_reference_local_anchors import (
+    normalize_local_schema_anchors,
+)
 from openapi_to_mcp.adapters.document_reference_validation import validate_spec
 from openapi_to_mcp.common.exceptions import SpecLoaderError
 
@@ -179,6 +182,8 @@ class SpecLoader:
                     self.spec, source_size=len(self._content.encode("utf-8"))
                 )
                 self._reference_digests = bundler.digests
+            else:
+                normalize_local_schema_anchors(self.spec)
 
             logger.debug("Validating OpenAPI spec structure.")
             validate_spec(self.spec)

@@ -1,6 +1,6 @@
 # Local document references
 
-By default, references are resolved within the selected OpenAPI document only. Loading a spec from a URL fetches that selected document; it does not authorize retrieval of referenced URLs or files.
+By default, references are resolved within the selected OpenAPI document only. For OpenAPI 3.1 and 3.2, unique static anchors referenced from schema positions are resolved locally, subject to a 100,000-node traversal limit. Missing or ambiguous anchors and schema resource identities (`$id`) in a document using static anchor references are rejected. Loading a spec from a URL fetches that selected document; it does not authorize retrieval of referenced URLs or files.
 
 To permit local multi-document references, set `OPENAPI_MCP_REFERENCE_ROOT` to the directory containing the spec and its referenced files. The source must be a local file beneath that directory. Relative references in JSON and YAML files are loaded beneath the same root and rebased into the loaded document. The setting applies to commands that use the spec loader.
 

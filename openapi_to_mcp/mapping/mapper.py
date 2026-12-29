@@ -13,7 +13,7 @@ from openapi_to_mcp.common.openapi_compatibility import (
     format_openapi_finding,
     openapi_operation_findings,
 )
-from openapi_to_mcp.common.operations import iter_operations
+from openapi_to_mcp.common.operations import PathItemError, iter_operation_results
 from openapi_to_mcp.common.spec_compatibility import (
     format_swagger_finding,
     swagger_operation_findings,
@@ -86,7 +86,7 @@ class Mapper:
         self._tool_name_counts: dict[str, int] = {}
         self._used_tool_names: set[str] = set()
 
-    def map_tools(self) -> list[dict[str, Any]]:  # noqa: C901, PLR0915
+    def map_tools(self) -> list[dict[str, Any]]:  # noqa: C901, PLR0912, PLR0915
         """
         Iterate through the OpenAPI spec and generate MCP tool definitions.
 
@@ -107,7 +107,24 @@ class Mapper:
             err_msg = "Invalid 'paths' object in OpenAPI spec."
             raise MappingError(err_msg)
 
-        for operation_ref in iter_operations(self.spec):
+        for operation_ref in iter_operation_results(self.spec):
+            if isinstance(operation_ref, PathItemError):
+                self._trace_row = None
+                if self.trace is not None:
+                    self._trace_row = {
+                        "method": "PATH",
+                        "path": operation_ref.path,
+                        "source_location": f"paths.{operation_ref.path}",
+                        "provisional_name": None,
+                        "final_name": None,
+                        "status": "skipped",
+                        "decisions": [],
+                    }
+                    self.trace.append(self._trace_row)
+                self._handle_mapping_error(
+                    "PATH", operation_ref.path, operation_ref.error
+                )
+                continue
             path = operation_ref.path
             path_item = operation_ref.path_item
             method = operation_ref.method
