@@ -5,6 +5,7 @@ Generated projects keep a narrow user-owned extension surface under `src/custom/
 ## Safe to edit
 
 - `src/custom/tools.ts`
+- `src/custom/catalog.ts` for [resources, templates, prompts and completion](catalog.md)
 - any helper files you add under `src/custom/`
 
 The generator bootstraps `src/custom/tools.ts` only when it is missing. Regeneration does

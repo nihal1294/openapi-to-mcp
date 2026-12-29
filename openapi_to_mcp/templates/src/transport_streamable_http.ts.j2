@@ -1,3 +1,4 @@
+import { getCatalog } from './custom/catalog.js';
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from '@modelcontextprotocol/node';
@@ -52,8 +53,9 @@ const readiness = createReadiness();
 // Modern HTTP has no sessions. Share application budgets and cache across its
 // short-lived protocol servers; legacy sessions retain their own executors.
 const modernExecutor = new ToolExecutor();
+const modernCatalog = getCatalog();
 const modernHandler = createMcpHandler(
-  () => new OpenApiMcpServer(modernExecutor).server,
+  () => new OpenApiMcpServer(modernExecutor, modernCatalog).server,
   { legacy: 'reject', maxRequestBodySize: 1024 * 1024 }
 );
 const handleModern = toNodeHandler(modernHandler, { maxRequestBodySize: 1024 * 1024 });
