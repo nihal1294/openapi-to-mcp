@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from openapi_to_mcp.common import MappingError
 from openapi_to_mcp.common.openapi_compatibility import openapi_operation_findings
 from openapi_to_mcp.common.operations import (
     OperationRef,
@@ -152,14 +153,17 @@ class DoctorAnalyzer:
                 operation_ref.operation,
             )
             requirements = operation_security(self.spec, operation_ref.operation)
+            try:
+                schemes = operation_security_schemes(self.spec, requirements)
+            except MappingError:
+                # Keep doctor available to report malformed references below.
+                schemes = {}
             tool = {
                 "name": allocated_name,
                 "_original_method": operation_ref.method,
                 "_original_path": operation_ref.path,
                 "_original_security": requirements,
-                "_original_security_schemes": operation_security_schemes(
-                    self.spec, requirements
-                ),
+                "_original_security_schemes": schemes,
             }
             if preview_swagger_findings(findings, tool, self.policy_config):
                 # Selected operations with effective findings fail before registration.

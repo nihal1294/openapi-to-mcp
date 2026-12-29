@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from openapi_to_mcp.common import MappingError
+from openapi_to_mcp.mapping.security import resolve_security_scheme
+
 _SUPPORTED_SECURITY_TYPES = {"apiKey", "oauth2", "openIdConnect"}
+_INVALID_REFERENCE = object()
 
 if TYPE_CHECKING:
     from openapi_to_mcp.doctor.models import DoctorReport
@@ -16,7 +20,15 @@ def security_schemes(spec: dict[str, Any]) -> dict[str, Any]:
     if isinstance(components, dict):
         schemes = components.get("securitySchemes")
         if isinstance(schemes, dict):
-            return schemes
+            result = dict(schemes)
+            for name, scheme in schemes.items():
+                if not isinstance(scheme, dict) or "$ref" not in scheme:
+                    continue
+                try:
+                    result[name] = resolve_security_scheme(spec, scheme)
+                except MappingError:
+                    result[name] = _INVALID_REFERENCE
+            return result
     definitions = spec.get("securityDefinitions", {})
     return definitions if isinstance(definitions, dict) else {}
 
@@ -79,6 +91,8 @@ def _runtime_auth_header(scheme: object) -> str | None:
     if not isinstance(scheme, dict):
         return None
     scheme_type = scheme.get("type")
+    if not isinstance(scheme_type, str):
+        return None
     if scheme_type == "http":
         http_scheme = scheme.get("scheme")
         if isinstance(http_scheme, str) and http_scheme.lower() in {"basic", "bearer"}:
@@ -102,10 +116,18 @@ def check_security_scheme(
     report: DoctorReport,
     *,
     name: str,
-    scheme: dict[str, Any] | None,
+    scheme: object,
     location: str,
 ) -> None:
     """Record a doctor issue for undefined or unsupported security schemes."""
+    if scheme is _INVALID_REFERENCE:
+        report.add_error(
+            "invalid_security_scheme_reference",
+            f"Security scheme `{name}` has an invalid or unresolved reference.",
+            location,
+            "Use a resolvable local reference to a security scheme.",
+        )
+        return
     if not isinstance(scheme, dict):
         report.add_error(
             "undefined_security_scheme",
@@ -115,7 +137,7 @@ def check_security_scheme(
         )
         return
     scheme_type = scheme.get("type")
-    if scheme_type in _SUPPORTED_SECURITY_TYPES:
+    if isinstance(scheme_type, str) and scheme_type in _SUPPORTED_SECURITY_TYPES:
         return
     if scheme_type == "http":
         http_scheme = scheme.get("scheme")

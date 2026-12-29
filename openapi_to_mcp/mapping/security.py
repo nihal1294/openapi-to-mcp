@@ -41,21 +41,28 @@ def operation_security_schemes(
         scheme = schemes.get(name)
         if not isinstance(scheme, dict):
             continue
-        if "$ref" in scheme:
-            try:
-                scheme = resolve_local(spec, scheme)
-            except FormMediaError as exc:
-                raise MappingError("Unresolvable security scheme reference.") from exc
-            kind = scheme.get("type")
-            if not isinstance(kind, str) or kind.lower() not in {
-                "apikey",
-                "http",
-                "oauth2",
-                "openidconnect",
-                "mutualtls",
-            }:
-                raise MappingError(
-                    "Security scheme reference does not resolve to a security scheme."
-                )
-        resolved[name] = scheme
+        resolved[name] = resolve_security_scheme(spec, scheme)
     return resolved
+
+
+def resolve_security_scheme(
+    spec: dict[str, Any], scheme: dict[str, Any]
+) -> dict[str, Any]:
+    """Resolve a security scheme without changing its requirement name."""
+    if "$ref" in scheme:
+        try:
+            scheme = resolve_local(spec, scheme)
+        except FormMediaError as exc:
+            raise MappingError("Unresolvable security scheme reference.") from exc
+        kind = scheme.get("type")
+        if not isinstance(kind, str) or kind.lower() not in {
+            "apikey",
+            "http",
+            "oauth2",
+            "openidconnect",
+            "mutualtls",
+        }:
+            raise MappingError(
+                "Security scheme reference does not resolve to a security scheme."
+            )
+    return scheme
