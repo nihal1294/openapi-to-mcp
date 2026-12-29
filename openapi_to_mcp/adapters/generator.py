@@ -26,6 +26,8 @@ RUNTIME_TEMPLATE_NAMES = (
     "multipart",
     "request_media",
     "xml_codec",
+    "response_codec",
+    "content_blocks",
     "http_transport",
     "limiter",
     "observability",

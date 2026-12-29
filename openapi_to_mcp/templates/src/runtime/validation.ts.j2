@@ -1,8 +1,7 @@
-{% if runtime_validation == 'input' %}import Ajv2020Module from 'ajv/dist/2020.js';
-import type { ErrorObject, ValidateFunction } from 'ajv';
-
 import { tools } from './generated.js';
 import { createToolExecutionError } from './errors.js';
+{% if runtime_validation == 'input' %}import Ajv2020Module from 'ajv/dist/2020.js';
+import type { ErrorObject, ValidateFunction } from 'ajv';
 
 const Ajv2020 = Ajv2020Module.default;
 const ajv = new Ajv2020({ allErrors: true, strict: false });
@@ -53,3 +52,27 @@ export function validateToolArguments(
   _args: Record<string, unknown>
 ): void {}
 {% endif %}
+
+// Only generated operations with an advertised object contract are checked.
+const outputContracts = new Map(tools.flatMap((tool) =>
+  tool.outputSchema ? [[tool.name, tool.outputSchema] as const] : []
+));
+{% if runtime_validation == 'input' %}const outputValidators = new Map<string, ValidateFunction>();
+{% endif %}
+export function validateToolOutput(name: string, value: unknown): void {
+  const schema = outputContracts.get(name);
+  if (!schema) return;
+  let valid = value !== null && typeof value === 'object' && !Array.isArray(value);
+{% if runtime_validation == 'input' %}  if (valid) {
+    let check = outputValidators.get(name);
+    if (!check) {
+      check = ajv.compile(schema as Record<string, unknown>);
+      outputValidators.set(name, check);
+    }
+    valid = check(value) === true;
+  }
+{% endif %}  if (!valid) {
+    throw createToolExecutionError('invalid_output_schema', 'upstream', false,
+      'Upstream result did not match the advertised tool output schema.');
+  }
+}

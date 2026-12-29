@@ -46,3 +46,14 @@ function resolveIdentity(
   const first = Array.isArray(value) ? value[0] : value;
   return first?.trim() || 'anonymous';
 }
+
+// The same executor can serve requests from different protocol revisions.
+const modernResponse = new AsyncLocalStorage<boolean>();
+
+export function withResponseMode<T>(modern: boolean, execute: () => Promise<T>): Promise<T> {
+  return modernResponse.run(modern, execute);
+}
+
+export function usesModernResponse(): boolean {
+  return modernResponse.getStore() === true;
+}

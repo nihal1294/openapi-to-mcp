@@ -112,3 +112,45 @@ def test_wrapped_array_name_is_inherited_by_unnamed_items() -> None:
     }
     result = normalize_xml_schema({}, schema)
     assert result["items"]["name"] == "aliens"
+
+
+def test_xml_response_projects_constraints_and_refuses_unknown_keywords() -> None:
+    from openapi_to_mcp.mapping.response_media import map_response_media  # noqa: PLC0415
+
+    schema = {
+        "type": "object",
+        "xml": {"name": "item"},
+        "required": ["status"],
+        "properties": {"status": {"type": "string", "enum": ["ready"]}},
+    }
+    response = {"schema": schema, "x-mcp-xml": True}
+    operation = {"responses": {"200": {"content": {"application/xml": response}}}}
+    spec = {"openapi": "3.2.1"}
+    entry = map_response_media(operation, spec)[0]
+    assert entry["xmlSchema"]["required"] == ["status"]
+    assert entry["xmlSchema"]["properties"]["status"]["enum"] == ["ready"]
+    schema["properties"]["status"]["unrecognizedAssertion"] = True
+    assert "xml" not in map_response_media(operation, spec)[0]
+
+
+def test_xml_response_projection_keeps_30_writeonly_direction() -> None:
+    from openapi_to_mcp.mapping.response_media import map_response_media  # noqa: PLC0415
+
+    schema = {
+        "type": "object",
+        "xml": {"name": "item"},
+        "required": ["secret", "status"],
+        "properties": {
+            "status": {"type": "string"},
+            "secret": {"type": "string", "writeOnly": True},
+        },
+    }
+    operation = {
+        "responses": {
+            "200": {
+                "content": {"application/xml": {"schema": schema, "x-mcp-xml": True}}
+            }
+        }
+    }
+    entry = map_response_media(operation, {"openapi": "3.0.4"})[0]
+    assert entry["xmlSchema"]["required"] == ["status"]

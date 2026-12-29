@@ -581,6 +581,17 @@ class Mapper:
         annotations = derive_tool_annotations(method)
         if annotations:
             tool_definition["annotations"] = annotations
+        from openapi_to_mcp.mapping.response_media import (  # noqa: PLC0415
+            map_response_headers,
+            map_response_media,
+        )
+
+        responses = map_response_media(operation, self.spec)
+        response_headers = map_response_headers(operation)
+        if response_headers:
+            tool_definition["_original_response_headers"] = response_headers
+        if responses:
+            tool_definition["_original_responses"] = responses
         if method.lower() != "head":
             output_schema = extract_output_schema(
                 operation, self.spec, self._resolve_ref

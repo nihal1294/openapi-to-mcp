@@ -103,8 +103,14 @@ references are omitted. In OpenAPI 3.0 directly required `writeOnly` properties
 are optional in responses. Ambiguous composed cases remain omitted. In 3.1
 and 3.2 the annotation does not change `required`. HEAD responses have no body.
 
-The tool still returns successful responses as text and includes structured
-content for JSON objects.
+Modern MCP clients receive native JSON arrays, scalars and nulls in
+`structuredContent`. Legacy clients receive the text fallback for these shapes.
+A generated tool that advertises an object contract rejects an incompatible
+upstream shape. With default validation the generated server also checks its
+advertised schema before caching a successful result.
+
+For byte limits, XML, media selection, upload formats and stream profiles see
+[request media](request-media.md) and [response media](response-media.md).
 
 Input schemas retain JSON Schema `const`, `enum`, and scalar constraints for
 nullable type arrays. Boolean schemas are preserved as `{}` or `{"not": {}}`.

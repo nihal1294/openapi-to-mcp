@@ -90,7 +90,7 @@ export function emitResponseAudit(
     contentType: response.contentType,
     errorCode: response.errorCode,
     errorSource: response.errorSource,
-    responseBody: redactBodyPaths(
+    responseBody: Buffer.isBuffer(response.responseData) ? '[REDACTED]' : redactBodyPaths(
       response.responseData,
       AUDIT_REDACT_RESPONSE_BODY_PATHS
     ),

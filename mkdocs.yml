@@ -30,6 +30,7 @@ nav:
       - Auth and Environment: guides/auth-and-env.md
       - Form and Whole-query Serialization: guides/form-serialization.md
       - Request Media: guides/request-media.md
+      - Response Media: guides/response-media.md
       - Multipart: guides/multipart.md
       - XML Codec: guides/xml-codec.md
       - Customization Boundary: guides/customization.md
