@@ -2,35 +2,29 @@
 
 from __future__ import annotations
 
+from openapi_to_mcp.adapters.document_reference_context import DATA_KEYS, MAP_KEYS
+from openapi_to_mcp.adapters.document_reference_local_anchors import schema_nodes
 from openapi_to_mcp.common.exceptions import SpecLoaderError
 
-DATA_KEYS = {"example", "default", "enum", "const", "examples"}
-MAP_KEYS = {
-    "properties",
-    "patternProperties",
-    "$defs",
-    "definitions",
-    "dependentSchemas",
-    "schemas",
-    "parameters",
-    "responses",
-    "requestBodies",
-    "headers",
-    "securitySchemes",
-    "callbacks",
-    "pathItems",
-    "mediaTypes",
-    "links",
-    "content",
-    "paths",
-    "webhooks",
-    "additionalOperations",
-}
 _MAX_NODES = 100_000
 
 
 def anchor_index(document: object) -> dict[str, list[str]]:
     """Find anchors and their JSON Pointer paths without traversing annotations."""
+    result: dict[str, list[str]] = {}
+    if isinstance(document, dict) and isinstance(document.get("openapi"), str):
+        for schema, pointer in schema_nodes(document):
+            if "$anchor" in schema:
+                anchor = schema["$anchor"]
+                if not isinstance(anchor, str):
+                    raise SpecLoaderError("Invalid schema anchor.")
+                result.setdefault(anchor, []).append(pointer)
+        return result
+    return _standalone_anchors(document)
+
+
+def _standalone_anchors(document: object) -> dict[str, list[str]]:
+    """Index schema files that do not have an OpenAPI document root."""
     result: dict[str, list[str]] = {}
     pending: list[tuple[object, str, bool]] = [(document, "", False)]
     seen: set[int] = set()

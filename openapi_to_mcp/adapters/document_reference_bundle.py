@@ -75,7 +75,8 @@ class DocumentBundler:
         if _BUNDLE_KEY in spec:
             raise SpecLoaderError(f"Reserved extension already present: {_BUNDLE_KEY}")
         self.documents[self.source] = spec
-        self._visit_document(self.source, 0)
+        self.seen[self.source] = {}
+        self._visit_target(self.source, spec, 0, "object")
         external = {
             self._key(path): doc
             for path, doc in self.documents.items()
@@ -87,20 +88,6 @@ class DocumentBundler:
 
     def _key(self, path: Path) -> str:
         return hashlib.sha256(str(path.relative_to(self.root)).encode()).hexdigest()
-
-    def _visit_document(self, path: Path, depth: int) -> None:
-        if depth > MAX_REFERENCE_DEPTH:
-            raise SpecLoaderError("Reference depth limit exceeded.")
-        if path in self.active:
-            raise SpecLoaderError(
-                "Cyclic references between documents are unsupported."
-            )
-        self.active.add(path)
-        try:
-            self.seen.setdefault(path, {})
-            self._walk(self.documents[path], path, depth, set(), 0, role="object")
-        finally:
-            self.active.remove(path)
 
     def _load(self, path: Path) -> None:
         if path in self.active:
@@ -128,8 +115,6 @@ class DocumentBundler:
         self.seen[path] = {}
 
     def _visit_target(self, path: Path, node: object, depth: int, role: str) -> None:
-        if depth > MAX_REFERENCE_DEPTH:
-            raise SpecLoaderError("Reference depth limit exceeded.")
         if path in self.active:
             raise SpecLoaderError(
                 "Cyclic references between documents are unsupported."

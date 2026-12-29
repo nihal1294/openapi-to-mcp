@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote
 
-from openapi_to_mcp.adapters.document_reference_anchors import DATA_KEYS, MAP_KEYS
+from openapi_to_mcp.adapters.document_reference_context import named_children
 from openapi_to_mcp.common.exceptions import SpecLoaderError
 from openapi_to_mcp.schema.dialects import _ARRAY, _MAP, _SINGLE
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _MAX_NODES = 100_000
 
@@ -18,39 +21,28 @@ def _pointer(pointer: str, key: str) -> str:
 
 def _schema_roots(spec: dict) -> list[tuple[object, str]]:
     roots: list[tuple[object, str]] = []
-    pending: list[tuple[object, str, bool]] = [(spec, "", False)]
-    seen: set[int] = set()
+    pending: list[tuple[object, str, str]] = [(spec, "", "object")]
+    seen: set[tuple[int, str]] = set()
     while pending:
-        node, pointer, keyed_map = pending.pop()
-        if not isinstance(node, (dict, list)) or id(node) in seen:
+        node, pointer, role = pending.pop()
+        if not isinstance(node, (dict, list)) or (id(node), role) in seen:
             continue
-        seen.add(id(node))
+        seen.add((id(node), role))
         if len(seen) > _MAX_NODES:
             raise SpecLoaderError("Schema anchor traversal exceeds the node limit.")
-        if isinstance(node, list):
+        if role == "schema":
+            roots.append((node, pointer))
+        elif isinstance(node, list):
+            element_role = "object" if role == "map" else role
             pending.extend(
-                (value, _pointer(pointer, str(i)), False)
+                (value, _pointer(pointer, str(i)), element_role)
                 for i, value in enumerate(node)
             )
-            continue
-        for key, value in node.items():
-            if not isinstance(key, str):
-                continue
-            if not keyed_map and (key in DATA_KEYS or key.startswith("x-")):
-                continue
-            child_pointer = _pointer(pointer, key)
-            if not keyed_map and key == "schema":
-                roots.append((value, child_pointer))
-            elif not keyed_map and key == "schemas" and isinstance(value, dict):
-                roots.extend(
-                    (schema, _pointer(child_pointer, name))
-                    for name, schema in value.items()
-                    if isinstance(name, str)
-                )
-            else:
-                pending.append(
-                    (value, child_pointer, key in MAP_KEYS and not keyed_map)
-                )
+        else:
+            pending.extend(
+                (value, _pointer(pointer, key), child_role)
+                for key, value, child_role in named_children(node, role)
+            )
     return roots
 
 
@@ -74,16 +66,10 @@ def _schema_children(node: dict, pointer: str) -> list[tuple[object, str]]:
     return children
 
 
-def normalize_local_schema_anchors(spec: dict[str, Any]) -> None:  # noqa: C901
-    """Normalize unique static anchor references in schema positions in place."""
-    version = spec.get("openapi")
-    if not isinstance(version, str) or not version.startswith(("3.1.", "3.2.")):
-        return
+def schema_nodes(spec: dict[str, Any]) -> Iterator[tuple[dict, str]]:
+    """Yield actual Schema Objects without interpreting instance values."""
     pending = _schema_roots(spec)
     seen: set[int] = set()
-    anchors: dict[str, list[str]] = {}
-    references: list[tuple[dict, str]] = []
-    identity = False
     while pending:
         node, pointer = pending.pop()
         if not isinstance(node, dict) or id(node) in seen:
@@ -91,6 +77,19 @@ def normalize_local_schema_anchors(spec: dict[str, Any]) -> None:  # noqa: C901
         seen.add(id(node))
         if len(seen) > _MAX_NODES:
             raise SpecLoaderError("Schema anchor traversal exceeds the node limit.")
+        yield node, pointer
+        pending.extend(_schema_children(node, pointer))
+
+
+def normalize_local_schema_anchors(spec: dict[str, Any]) -> None:
+    """Normalize unique static anchor references in schema positions in place."""
+    version = spec.get("openapi")
+    if not isinstance(version, str) or not version.startswith(("3.1.", "3.2.")):
+        return
+    anchors: dict[str, list[str]] = {}
+    references: list[tuple[dict, str]] = []
+    identity = False
+    for node, pointer in schema_nodes(spec):
         identity |= "$id" in node
         name = node.get("$anchor")
         if isinstance(name, str):
@@ -103,7 +102,6 @@ def normalize_local_schema_anchors(spec: dict[str, Any]) -> None:  # noqa: C901
             and len(ref) > 1
         ):
             references.append((node, unquote(ref[1:])))
-        pending.extend(_schema_children(node, pointer))
     if references and identity:
         raise SpecLoaderError("Schema identity prevents safe local anchor resolution.")
     updates = []

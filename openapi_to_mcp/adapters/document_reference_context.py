@@ -4,12 +4,37 @@ from __future__ import annotations
 
 from typing import Any
 
-from openapi_to_mcp.adapters.document_reference_anchors import DATA_KEYS, MAP_KEYS
 from openapi_to_mcp.schema.dialects import _ARRAY, _MAP, _SINGLE
+
+DATA_KEYS = {"example", "default", "enum", "const", "examples"}
+MAP_KEYS = {
+    "properties",
+    "patternProperties",
+    "$defs",
+    "definitions",
+    "dependentSchemas",
+    "schemas",
+    "parameters",
+    "responses",
+    "requestBodies",
+    "headers",
+    "securitySchemes",
+    "callbacks",
+    "pathItems",
+    "mediaTypes",
+    "links",
+    "content",
+    "paths",
+    "webhooks",
+    "additionalOperations",
+}
 
 _OBJECT_KEYS = MAP_KEYS | {
     "components",
     "schema",
+    "itemSchema",
+    "prefixEncoding",
+    "itemEncoding",
     "requestBody",
     "encoding",
     "items",
@@ -25,10 +50,17 @@ _OBJECT_KEYS = MAP_KEYS | {
 }
 
 
-def children(node: dict[str, Any], role: str) -> list[tuple[object, str]]:  # noqa: C901, PLR0912
+def children(node: dict[str, Any], role: str) -> list[tuple[object, str]]:
     """Return only reference-bearing children, with their semantic context."""
     if role == "schema":
         return _schema_children(node)
+    return [(value, child_role) for _, value, child_role in named_children(node, role)]
+
+
+def named_children(  # noqa: C901, PLR0912
+    node: dict[str, Any], role: str
+) -> list[tuple[str, object, str]]:
+    """Retain pointer tokens while traversing OpenAPI structural fields."""
     if role in {"map", "schema_map", "link_map", "callback_map"}:
         child_role = {
             "map": "object",
@@ -36,16 +68,20 @@ def children(node: dict[str, Any], role: str) -> list[tuple[object, str]]:  # no
             "link_map": "link",
             "callback_map": "callback",
         }[role]
-        return [(value, child_role) for value in node.values()]
+        return [
+            (name, value, child_role)
+            for name, value in node.items()
+            if isinstance(name, str)
+        ]
     if role == "paths_map":
         return [
-            (value, "object")
+            (key, value, "object")
             for key, value in node.items()
             if isinstance(key, str) and key.startswith("/")
         ]
     if role == "callback":
         return [
-            (value, "object")
+            (key, value, "object")
             for key, value in node.items()
             if isinstance(key, str) and key != "$ref" and not key.startswith("x-")
         ]
@@ -57,7 +93,7 @@ def children(node: dict[str, Any], role: str) -> list[tuple[object, str]]:  # no
             continue
         if key not in _OBJECT_KEYS:
             continue
-        if key == "schema":
+        if key in {"schema", "itemSchema"}:
             child_role = "schema"
         elif key in {"schemas", "definitions"}:
             child_role = "schema_map"
@@ -71,7 +107,7 @@ def children(node: dict[str, Any], role: str) -> list[tuple[object, str]]:  # no
             child_role = "map"
         else:
             child_role = "object"
-        result.append((value, child_role))
+        result.append((key, value, child_role))
     return result
 
 

@@ -111,3 +111,29 @@ def test_default_cli_generation_resolves_component_anchor(
     result = CliRunner().invoke(cli, ["generate", "-o", str(source), "-d", str(output)])
     assert result.exit_code == 0, result.output
     assert (output / "src" / "runtime" / "generated.ts").is_file()
+
+
+@pytest.mark.parametrize("bundled", [False, True])
+@pytest.mark.parametrize("name", ["Entry", "literal"])
+def test_link_payloads_are_data_during_anchor_resolution(
+    tmp_path, monkeypatch, name, *, bundled: bool
+) -> None:
+    source = tmp_path / "openapi.json"
+    spec = _spec("#Entry")
+    link = {
+        "operationId": "createItem",
+        "requestBody": {"schema": {"$ref": f"#{name}"}, "tag": {"$anchor": "Entry"}},
+        "parameters": {"id": f"#{name}"},
+    }
+    spec["paths"]["/item"]["post"]["responses"]["200"]["links"] = {"related": link}
+    source.write_text(json.dumps(spec), encoding="utf-8")
+    if bundled:
+        monkeypatch.setenv("OPENAPI_MCP_REFERENCE_ROOT", str(tmp_path))
+    else:
+        monkeypatch.delenv("OPENAPI_MCP_REFERENCE_ROOT", raising=False)
+    loaded = SpecLoader(str(source)).load_and_validate()
+    operation = loaded["paths"]["/item"]["post"]
+    assert operation["responses"]["200"]["links"]["related"] == link
+    assert operation["requestBody"]["content"]["application/json"]["schema"][
+        "$ref"
+    ] == ("#/components/schemas/Item")
