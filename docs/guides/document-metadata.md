@@ -1,0 +1,7 @@
+# Document metadata and examples
+
+`preview --include-document-metadata` includes document information, tags and metadata for selected operations. `--metadata-extension x-name` adds that explicitly named extension from the document and selected operations. `--include-example-metadata` reports which fields are present on component examples directly referenced by selected operations without fetching their contents or displaying their values. With a policy configured, tag metadata is limited to tags used by selected operations. Example references reached indirectly through other components are not included. These options do not change generated tool execution.
+
+OpenAPI 3.2 `dataValue` represents data suitable for schema validation. `serializedValue` represents a wire serialization; it is not automatically decoded into tool input. `externalValue` and external example references are never fetched by example extraction. Local Example Object references can supply `dataValue` or `value`.
+
+Metadata is untrusted text. Consumers rendering HTML must escape it, and must not execute extensions or examples. Preview removes URL user information, query strings and fragments and redacts recognizable credential fields. Such filtering cannot identify every secret in free text or arbitrary extension values: inspect opt-in reports before sharing them. The Python `document_metadata`, `operation_metadata`, and `example_metadata` helpers make field and value inclusion explicit; requesting example values can expose data that deserves review.

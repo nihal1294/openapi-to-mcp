@@ -10,6 +10,7 @@ export interface ToolParameterMetadata {
   style?: string | null;
   explode?: boolean | null;
   allow_reserved?: boolean | null;
+  serialization_profile?: 'bracket-form';
   content_type?: string;
   form?: FormMetadata | null;
 }
@@ -51,6 +52,7 @@ export interface ToolRuntimeMetadata {
   requestBody?: RequestBodyMetadata | null;
   security?: Array<Record<string, unknown>> | null;
   securitySchemes?: Record<string, SecuritySchemeDefinition>;
+  server?: { url: string };
   execution?: ToolExecutionMetadata;
 }
 
