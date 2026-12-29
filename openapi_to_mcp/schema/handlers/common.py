@@ -51,6 +51,8 @@ class CommonSchemaHandler(SchemaHandler):
             "readOnly",
             "writeOnly",
             "deprecated",
+            "format",
+            "discriminator",
         ]:
             if key in openapi_schema:
                 if key == "example":

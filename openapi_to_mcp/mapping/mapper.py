@@ -39,6 +39,7 @@ from openapi_to_mcp.schema.converter import (
     openapi_schema_to_json_schema,
 )
 from openapi_to_mcp.schema.handlers.reference import ReferenceHandler
+from openapi_to_mcp.schema.registry import SchemaRegistry
 
 if TYPE_CHECKING:
     from openapi_to_mcp.common.operations import OperationRef
@@ -382,7 +383,10 @@ class Mapper:
         )
 
     def _process_parameters(  # noqa: C901
-        self, parameters: list[dict[str, Any]], input_schema: dict[str, Any]
+        self,
+        parameters: list[dict[str, Any]],
+        input_schema: dict[str, Any],
+        registry: SchemaRegistry | None = None,
     ) -> list[dict[str, Any]]:
         """
         Process OpenAPI parameters and update the input schema.
@@ -432,8 +436,12 @@ class Mapper:
                     form_metadata = normalize_form_media(self.spec, media)
             else:
                 param_schema_openapi = param.get("schema", {})
-            param_schema_json = openapi_schema_to_json_schema(
-                param_schema_openapi, self.spec, raise_on_error=True
+            param_schema_json = (
+                registry.convert(param_schema_openapi)
+                if registry is not None
+                else openapi_schema_to_json_schema(
+                    param_schema_openapi, self.spec, raise_on_error=True
+                )
             )
 
             if "description" in param:
@@ -465,6 +473,7 @@ class Mapper:
         self,
         request_body_maybe_ref: dict[str, Any] | None,
         input_schema: dict[str, Any],
+        registry: SchemaRegistry | None = None,
     ) -> dict[str, Any] | None:
         """
         Process the OpenAPI requestBody and update the input schema.
@@ -512,8 +521,12 @@ class Mapper:
                 )
 
         if primary_content_type and isinstance(body_schema_openapi, (bool, dict)):
-            body_schema_json = openapi_schema_to_json_schema(
-                body_schema_openapi, self.spec, raise_on_error=True
+            body_schema_json = (
+                registry.convert(body_schema_openapi)
+                if registry is not None
+                else openapi_schema_to_json_schema(
+                    body_schema_openapi, self.spec, raise_on_error=True
+                )
             )
             if isinstance(primary_media, dict):
                 add_media_example(primary_media, body_schema_json, self._resolve_ref)
@@ -575,12 +588,14 @@ class Mapper:
             "required": [],
         }
 
-        processed_params = self._process_parameters(parameters, input_schema)
+        registry = SchemaRegistry(self.spec)
+        processed_params = self._process_parameters(parameters, input_schema, registry)
 
         request_body_maybe_ref = operation.get("requestBody")
         processed_request_body = self._process_request_body(
-            request_body_maybe_ref, input_schema
+            request_body_maybe_ref, input_schema, registry
         )
+        registry.attach(input_schema)
 
         security_requirements = self._get_operation_security(operation)
         security_schemes = self._build_security_schemes_for_operation(
