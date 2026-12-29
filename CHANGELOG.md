@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 **Form serialization migration:** Earlier generated servers used Axios's implicit form serializer, which could emit names such as `tags[]` and `object[key]`. Declared form encoding now uses repeated array names or comma-separated items and serializes content-mode objects as JSON. Check affected endpoints before regenerating; see the [migration guide](https://nihal1294.github.io/openapi-to-mcp/guides/form-serialization/#migration).
 
+## [0.17.0](https://github.com/nihal1294/openapi-to-mcp/compare/v0.16.1...v0.17.0) (2026-12-29)
+
+
+### Features
+
+* advertise compatible object outputs for OpenAPI 3.2 ([#191](https://github.com/nihal1294/openapi-to-mcp/issues/191)) ([6d01374](https://github.com/nihal1294/openapi-to-mcp/commit/6d0137418605c99e744e494f399c1eade555268d))
+* preserve object constraints and directional requirements ([#190](https://github.com/nihal1294/openapi-to-mcp/issues/190)) ([409af9e](https://github.com/nihal1294/openapi-to-mcp/commit/409af9ef949386f62d615a6cb59026708c871377))
+* validate generated tool inputs with JSON Schema 2020-12 ([#189](https://github.com/nihal1294/openapi-to-mcp/issues/189)) ([f5d21e6](https://github.com/nihal1294/openapi-to-mcp/commit/f5d21e6dc2e6f4cba8a278cf363bd758d572290a))
+
 ## [0.16.1](https://github.com/nihal1294/openapi-to-mcp/compare/v0.16.0...v0.16.1) (2026-12-29)
 
 
