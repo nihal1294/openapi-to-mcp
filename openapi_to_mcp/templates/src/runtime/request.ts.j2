@@ -161,13 +161,14 @@ function applyParameterValues(
   let targetPath = tool.path;
   const queryEntries: QueryEntry[] = [];
   const queryParams: Record<string, unknown> = Object.create(null);
-  const accept = [...new Set((tool.responses ?? []).map(item => item.mediaType).filter(type => /^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/.test(type)))];
-  const headers: Record<string, string> = Object.assign(Object.create(null), { Accept: accept.join(', ') || 'application/json' });
+  const headers: Record<string, string> = { Accept: 'application/json' };
   const cookies: Record<string, string> = {};
   let wholeQuery: string | null = null;
   let wholeQueryNames: string[] = [];
   let wholeQueryType: string | null = null;
 
+  const accept = [...new Set((tool.responses ?? []).map(item => item.mediaType).filter(type => /^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/.test(type)))];
+  if (accept.length) headers.Accept = accept.join(', ');
   for (const parameter of tool.parameters || []) {
     const paramValue = args[parameter.name];
     if (parameter.in === 'querystring') {

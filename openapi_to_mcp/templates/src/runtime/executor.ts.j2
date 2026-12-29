@@ -17,6 +17,7 @@ import {
 import { throwIfCancelled } from './errors.js';
 import type { ToolRuntimeMetadata } from './generated.js';
 import { ConcurrencyLimiter } from './limiter.js';
+import { usesModernResponse } from './request_context.js';
 import { createRequestId } from './observability.js';
 import { resolveRateLimitPerMinute, ToolRateLimiter } from './rate_limit.js';
 import { executeWithResilience } from './resilience.js';
@@ -53,13 +54,12 @@ export class ToolExecutor {
     toolName: string,
     tool: ToolRuntimeMetadata,
     args: Record<string, unknown>,
-    signal?: AbortSignal,
-    modern = false
+    signal?: AbortSignal
   ): Promise<CallToolResult> {
     const context: ExecutionContext = {
       requestId: createRequestId(),
       startedAt: Date.now(),
-      modern,
+      modern: usesModernResponse(),
       toolName,
       tool,
     };

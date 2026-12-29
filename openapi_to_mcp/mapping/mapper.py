@@ -21,10 +21,6 @@ from openapi_to_mcp.common.spec_compatibility import (
 from openapi_to_mcp.mapping.annotations import derive_tool_annotations
 from openapi_to_mcp.mapping.output_schema import extract_output_schema
 from openapi_to_mcp.mapping.request_media import normalize_request_media
-from openapi_to_mcp.mapping.response_media import (
-    map_response_headers,
-    map_response_media,
-)
 from openapi_to_mcp.mapping.security import (
     operation_security,
     operation_security_schemes,
@@ -585,6 +581,11 @@ class Mapper:
         annotations = derive_tool_annotations(method)
         if annotations:
             tool_definition["annotations"] = annotations
+        from openapi_to_mcp.mapping.response_media import (  # noqa: PLC0415
+            map_response_headers,
+            map_response_media,
+        )
+
         responses = map_response_media(operation, self.spec)
         response_headers = map_response_headers(operation)
         if response_headers:

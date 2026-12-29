@@ -51,7 +51,9 @@ def test_response_media_omits_wildcards_and_unresolved_references() -> None:
             }
         }
     }
-    assert map_response_media(operation, {"openapi": "3.2.1"}) == []
+    assert map_response_media(operation, {"openapi": "3.2.1"}) == [
+        {"status": "200", "mediaType": ""}
+    ]
 
 
 def test_response_headers_are_opt_in_case_insensitive_and_safe() -> None:
@@ -110,4 +112,21 @@ def test_unsupported_stream_schema_is_reported_without_dropping_media() -> None:
             "mediaType": "application/x-ndjson",
             "itemSchemaUnsupported": True,
         }
+    ]
+
+
+def test_exact_status_survives_unsupported_content_and_missing_response_ref() -> None:
+    operation = {
+        "responses": {
+            "200": {"content": {"application/*": {}}},
+            "201": {"$ref": "#/missing"},
+            "2XX": {"content": {"application/xml": {}}},
+            "default": {"content": {"application/json": {}}},
+        }
+    }
+    assert map_response_media(operation, {"openapi": "3.2.1"}) == [
+        {"status": "200", "mediaType": ""},
+        {"status": "201", "mediaType": ""},
+        {"status": "2XX", "mediaType": "application/xml"},
+        {"status": "default", "mediaType": "application/json"},
     ]

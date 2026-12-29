@@ -60,11 +60,11 @@ export async function admitResponseBody(
   const config = { ...response.config, responseType: undefined };
   const json = typeof contentType === 'string' && /^application\/(?:[^;\s/]+\+)?json(?:\s*;|$)/i.test(contentType.trim());
   if (!raw && success && json && response.status !== 204 && response.status !== 205 &&
-      response.config.method?.toLowerCase() !== 'head' && size > 0) {
+      response.config.method?.toLowerCase() !== 'head') {
     try {
       data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     } catch {
-      if (media) {
+      if (size === 0 || media) {
         throw createToolExecutionError('invalid_response_media', 'upstream', false, 'Upstream response is not valid JSON.');
       }
       // An operation without a declared JSON contract can still return text.

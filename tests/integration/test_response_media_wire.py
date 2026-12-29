@@ -59,8 +59,12 @@ def _spec() -> dict:
         "get": {
             "operationId": "route",
             "responses": {
-                "200": {"description": "other"},
+                "200": {
+                    "description": "wildcard media",
+                    "content": {"application/*": {}},
+                },
                 "2XX": {"description": "xml", "content": media["xml"]},
+                "default": {"description": "xml fallback", "content": media["xml"]},
             },
         }
     }

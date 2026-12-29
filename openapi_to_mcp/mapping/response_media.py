@@ -20,7 +20,7 @@ _STREAM_TYPES = {
 }
 
 
-def map_response_media(  # noqa: C901, PLR0912
+def map_response_media(  # noqa: C901, PLR0912, PLR0915
     operation: dict[str, Any], spec: dict[str, Any]
 ) -> list[dict[str, Any]]:
     """Collect local response media entries, omitting unsafe optional codecs."""
@@ -42,11 +42,13 @@ def map_response_media(  # noqa: C901, PLR0912
         try:
             response = resolve_local(spec, response_value)
         except ValueError:
+            result.append({"status": status, "mediaType": ""})
             continue
         content = response.get("content")
         if not isinstance(content, dict) or not content:
             result.append({"status": status, "mediaType": ""})
             continue
+        before = len(result)
         for media_type, media_value in content.items():
             if not isinstance(media_type, str):
                 continue
@@ -92,6 +94,8 @@ def map_response_media(  # noqa: C901, PLR0912
                     entry["xml"] = layout
                     entry["xmlSchema"] = projection
             result.append(entry)
+        if len(result) == before:
+            result.append({"status": status, "mediaType": ""})
     return result
 
 
