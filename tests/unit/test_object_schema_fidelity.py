@@ -136,3 +136,50 @@ def test_untyped_string_and_number_constraints_in_object_positions() -> None:
         assert Draft202012Validator(converted).is_valid(sample) == Draft202012Validator(
             source
         ).is_valid(sample)
+
+
+@pytest.mark.parametrize("version", ["3.1.2", "3.2.1"])
+@pytest.mark.parametrize(
+    ("target", "sibling", "values"),
+    [
+        ({"type": "integer", "minimum": 5}, {"minimum": 0}, [1, 5, 5.5]),
+        ({"type": "integer", "minimum": 0}, {"minimum": 5}, [1, 5, 5.5]),
+        ({"type": "string", "pattern": "^x"}, {"pattern": "z$"}, ["x", "z", "xz"]),
+        (
+            {"required": ["a"]},
+            {"required": ["b"]},
+            [{"a": 1}, {"b": 1}, {"a": 1, "b": 1}],
+        ),
+        ({"allOf": [{"minimum": 3}]}, {"allOf": [{"maximum": 5}]}, [1, 4, 7]),
+        (
+            {"properties": {"a": {}}, "additionalProperties": False},
+            {"properties": {"b": {}}},
+            [{"a": 1}, {"b": 1}, {}],
+        ),
+    ],
+)
+def test_reference_and_sibling_assertions_both_apply(
+    version: str, target: dict, sibling: dict, values: list
+) -> None:
+    spec = {"openapi": version, "components": {"schemas": {"Value": target}}}
+    source = {"$ref": "#/components/schemas/Value", "description": "local", **sibling}
+    converted = openapi_schema_to_json_schema(source, spec)
+    assert converted["description"] == "local"
+    expected = Draft202012Validator({"allOf": [target, sibling]})
+    actual = Draft202012Validator(converted)
+    for value in values:
+        assert actual.is_valid(value) == expected.is_valid(value)
+
+
+def test_reference_examples_are_not_promoted_past_sibling_constraints() -> None:
+    from openapi_to_mcp.mapping.tool_examples import build_input_examples  # noqa: PLC0415
+
+    target = {"type": "integer", "enum": [1, 2], "default": 1}
+    spec = {"openapi": "3.1.2", "components": {"schemas": {"Value": target}}}
+    source = {"$ref": "#/components/schemas/Value", "enum": [2]}
+    converted = openapi_schema_to_json_schema(source, spec)
+    inputs = {"type": "object", "properties": {"count": converted}}
+    examples = build_input_examples(inputs)
+    assert all(Draft202012Validator(inputs).is_valid(e) for e in examples or [])
+    assert Draft202012Validator(converted).is_valid(2)
+    assert not Draft202012Validator(converted).is_valid(1)

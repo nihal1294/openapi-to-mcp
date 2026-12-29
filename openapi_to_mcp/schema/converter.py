@@ -122,6 +122,15 @@ class SchemaConverter:
             )
             return {}
 
+        if (
+            "$ref" in openapi_schema
+            and len(openapi_schema) > 1
+            and self.is_modern_openapi
+        ):
+            return self._convert_reference_with_siblings(
+                openapi_schema, include_internal_markers=include_internal_markers
+            )
+
         json_schema: dict[str, Any] = {}
         self._set_inferred_type(openapi_schema, json_schema)
         self._apply_handlers(openapi_schema, json_schema)
@@ -129,6 +138,30 @@ class SchemaConverter:
             json_schema, include_internal_markers=include_internal_markers
         )
         return json_schema
+
+    def _convert_reference_with_siblings(
+        self, schema: dict[str, Any], *, include_internal_markers: bool
+    ) -> dict[str, Any]:
+        """Keep 2020-12 reference and sibling assertions in separate scopes."""
+        target = self.convert(
+            {"$ref": schema["$ref"]}, include_internal_markers=include_internal_markers
+        )
+        siblings = self.convert({k: v for k, v in schema.items() if k != "$ref"})
+        annotations = ("title", "description", "readOnly", "writeOnly", "deprecated")
+        if siblings.keys() <= {*annotations, "default", "examples"}:
+            return {**target, **siblings}
+
+        # Even disjoint keys can interact if flattened, e.g. additionalProperties
+        # in the target must not see properties declared alongside the reference.
+        # Keep branch-specific defaults and examples scoped to their own schemas.
+        result: dict[str, Any] = {"allOf": [target, siblings]}
+        for branch in (target, siblings):
+            for key in (*annotations, "type"):
+                if key in branch:
+                    result[key] = branch[key]
+        if target.pop(INTERNAL_CYCLIC_REFERENCE_MARKER, False):
+            result[INTERNAL_CYCLIC_REFERENCE_MARKER] = True
+        return result
 
     def _set_inferred_type(
         self, openapi_schema: dict[str, Any], json_schema: dict[str, Any]

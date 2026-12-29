@@ -30,6 +30,7 @@ def test_object_constraints_wire(tmp_path: Path, transport: str) -> None:
     schema = {
         "type": "object",
         "minProperties": 1,
+        "properties": {"count": {"$ref": "#/components/schemas/Count", "minimum": 0}},
         "maxProperties": 2,
         "patternProperties": {"^x-": {"type": "string"}},
         "additionalProperties": False,
@@ -39,6 +40,7 @@ def test_object_constraints_wire(tmp_path: Path, transport: str) -> None:
     spec = {
         "openapi": "3.2.1",
         "info": {"title": "Object constraints", "version": "1"},
+        "components": {"schemas": {"Count": {"type": "integer", "minimum": 5}}},
         "paths": {
             "/items": {
                 "get": {
@@ -82,6 +84,8 @@ def test_object_constraints_wire(tmp_path: Path, transport: str) -> None:
         assert field["dependentSchemas"] == schema["dependentSchemas"]
         for value, invalid in (
             ({"x-z": "ok"}, False),
+            ({"count": 5}, False),
+            ({"count": 1}, True),
             ({"x-a": "ok", "x-b": "paired"}, False),
             ({"x-a": "ok"}, True),
             ({"x-a": "ok", "x-b": "wrong"}, True),
@@ -118,4 +122,4 @@ def test_object_constraints_wire(tmp_path: Path, transport: str) -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
-    assert len(Capture.requests) == 2
+    assert len(Capture.requests) == 3
