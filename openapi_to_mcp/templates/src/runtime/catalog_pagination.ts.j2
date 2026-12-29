@@ -5,6 +5,7 @@ import type { Catalog } from './catalog.js';
 
 const MAX_STRING = 4096;
 const MAX_CURSORS = 256;
+const MAX_CURSORS_PER_CALLER = 8;
 const CURSOR_TTL_MS = 300_000;
 type Cursor = { kind: string; caller: string; keys: string; offset: number; expires: number };
 const cursorStores = new WeakMap<object, Map<string, Cursor>>();
@@ -35,13 +36,16 @@ export function createCatalogPaginator(catalog: Catalog) {
       const entry = cursors.get(cursor);
       if (!entry || entry.kind !== kind || entry.caller !== caller || entry.keys !== signature) invalid('Invalid or expired catalog cursor.');
       offset = entry.offset;
+      // Only a valid owner, method and snapshot may consume a cursor.
+      cursors.delete(cursor);
     }
     const result: { items: T[]; nextCursor?: string } = { items: items.slice(offset, offset + size) };
     if (offset + size < items.length) {
-      if (cursors.size >= MAX_CURSORS) {
-        const ownCursor = [...cursors.entries()].find(([, entry]) => entry.caller === caller);
-        if (!ownCursor) invalid('Too many active catalog cursors for this caller.');
-        cursors.delete(ownCursor[0]);
+      const ownCursors = [...cursors.entries()].filter(([, entry]) => entry.caller === caller);
+      if (ownCursors.length >= MAX_CURSORS_PER_CALLER || cursors.size >= MAX_CURSORS) {
+        const oldestOwn = ownCursors[0];
+        if (!oldestOwn) invalid('Too many active catalog cursors.');
+        cursors.delete(oldestOwn[0]);
       }
       const token = randomBytes(24).toString('base64url');
       cursors.set(token, { kind, caller, keys: signature, offset: offset + size, expires: now + CURSOR_TTL_MS });
