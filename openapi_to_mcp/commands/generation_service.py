@@ -136,6 +136,7 @@ def generate_project(request: GenerationRequest) -> None:
             if request.source.startswith(("http://", "https://"))
             else "file",
             spec_digest=loader.loaded_text_sha256(),
+            reference_digests=loader.reference_content_sha256(),
             settings=request.settings,
             policy=request.policy_config,
         )

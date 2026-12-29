@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import unquote
+
+from openapi_to_mcp.common.exceptions import MappingError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _FIXED_OPERATION_FIELDS = frozenset(
     {"get", "post", "put", "delete", "patch", "options", "head", "trace"}
@@ -22,25 +28,45 @@ class OperationRef:
     origin: Literal["fixed", "additional"]
 
 
+@dataclass(frozen=True)
+class PathItemError:
+    """A Path Item whose operations cannot be determined safely."""
+
+    path: str
+    error: MappingError
+
+
 def iter_operations(spec: dict[str, Any]) -> list[OperationRef]:
-    """Return fixed and OpenAPI 3.2 operation declarations in source order."""
+    """Return the operation inventory or raise on an invalid Path Item."""
+    operations: list[OperationRef] = []
+    for item in iter_operation_results(spec):
+        if isinstance(item, PathItemError):
+            raise item.error
+        operations.append(item)
+    return operations
+
+
+def iter_operation_results(
+    spec: dict[str, Any],
+) -> Iterator[OperationRef | PathItemError]:
+    """Yield operations and Path Item failures in source order."""
     paths = spec.get("paths", {})
     if not isinstance(paths, dict):
-        return []
-
-    operations: list[OperationRef] = []
+        return
     supports_openapi_32_operations = _uses_openapi_32_operations(spec)
     for path, path_item in paths.items():
         if not isinstance(path, str) or not isinstance(path_item, dict):
             continue
-        operations.extend(
-            _path_operations(
-                path,
-                path_item,
-                supports_openapi_32_operations=supports_openapi_32_operations,
-            )
+        try:
+            resolved = _resolve_path_item(spec, path_item)
+        except MappingError as exc:
+            yield PathItemError(path, exc)
+            continue
+        yield from _path_operations(
+            path,
+            resolved,
+            supports_openapi_32_operations=supports_openapi_32_operations,
         )
-    return operations
 
 
 def _path_operations(
@@ -100,3 +126,50 @@ def _additional_operations(
 def _uses_openapi_32_operations(spec: dict[str, Any]) -> bool:
     version = spec.get("openapi")
     return isinstance(version, str) and version.startswith("3.2")
+
+
+def _resolve_path_item(
+    spec: dict[str, Any], path_item: dict[str, Any]
+) -> dict[str, Any]:
+    """Resolve Path Item refs while rejecting ambiguous overlapping siblings."""
+    visited: set[str] = set()
+    current = path_item
+    layers: list[dict[str, Any]] = []
+    while "$ref" in current:
+        ref = current["$ref"]
+        if not isinstance(ref, str) or not ref.startswith("#/") or ref in visited:
+            raise MappingError("Unsupported or cyclic Path Item reference.")
+        visited.add(ref)
+        layers.append({key: value for key, value in current.items() if key != "$ref"})
+        current = _local_path_item(spec, ref)
+    merged = dict(current)
+    for layer in reversed(layers):
+        if merged.keys() & layer.keys():
+            raise MappingError(
+                "Conflicting Path Item reference siblings are unsupported."
+            )
+        merged.update(layer)
+    return merged
+
+
+def _local_path_item(spec: dict[str, Any], ref: str) -> dict[str, Any]:
+    node: Any = spec
+    try:
+        for part in unquote(ref[2:]).split("/"):
+            key = part.replace("~1", "/").replace("~0", "~")
+            if isinstance(node, dict):
+                node = node[key]
+            elif (
+                isinstance(node, list)
+                and key.isascii()
+                and key.isdigit()
+                and (key == "0" or not key.startswith("0"))
+            ):
+                node = node[int(key)]
+            else:
+                raise KeyError(key)  # noqa: TRY301
+    except (KeyError, IndexError, ValueError, TypeError) as exc:
+        raise MappingError("Unresolved Path Item reference.") from exc
+    if not isinstance(node, dict):
+        raise MappingError("Path Item reference must resolve to an object.")
+    return node

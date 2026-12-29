@@ -2,55 +2,22 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import requests
 import yaml
-from jsonschema_path import SchemaAccessor, SchemaPath
-from openapi_spec_validator.shortcuts import get_validator_cls
-from openapi_spec_validator.validation.keywords import OpenAPIV31SchemaValidator
-from referencing import Registry
-from referencing.exceptions import Unresolvable
-from referencing.jsonschema import DRAFT202012
 
+from openapi_to_mcp.adapters.document_reference_bundle import DocumentBundler
+from openapi_to_mcp.adapters.document_reference_io import read_document
+from openapi_to_mcp.adapters.document_reference_local_anchors import (
+    normalize_local_schema_anchors,
+)
+from openapi_to_mcp.adapters.document_reference_validation import validate_spec
+from openapi_to_mcp.adapters.document_reference_yaml import load_yaml_document
 from openapi_to_mcp.common.exceptions import SpecLoaderError
-from openapi_to_mcp.schema.dialects import OAS_DIALECT_ALIASES
-
-if TYPE_CHECKING:
-    from jsonschema.protocols import Validator
 
 logger = logging.getLogger(__name__)
-
-
-def validate_spec(spec: dict) -> None:
-    """Validate with only the selected document registered for reference lookup."""
-    # The default SchemaPath retriever can open URLs even with an empty handler
-    # mapping. Use a registry with no retrieval callback for every URI scheme.
-    resolver = Registry().resolver_with_root(DRAFT202012.create_resource(spec))
-    document = SchemaPath(SchemaAccessor(spec, resolver))
-    try:
-        validator = get_validator_cls(spec)(document)
-        registry = validator.keyword_validators_registry
-        keyword = registry.keyword_validators["schema"]
-        if issubclass(keyword, OpenAPIV31SchemaValidator):
-            # Use the bundled OAS metaschemas for the corresponding dated
-            # dialects without changing the input or global validator registry.
-            class LocalDialectValidator(keyword):
-                def _get_validator_class_for_dialect(
-                    self, dialect_id: str
-                ) -> type[Validator] | None:
-                    return super()._get_validator_class_for_dialect(
-                        OAS_DIALECT_ALIASES.get(dialect_id, dialect_id)
-                    )
-
-            registry["schema"] = LocalDialectValidator(registry)
-        validator.validate()
-    except Unresolvable as exc:
-        raise SpecLoaderError(
-            "Unable to resolve a local reference. Bundle external references "
-            "into the input document before generation."
-        ) from exc
 
 
 class SpecLoader:
@@ -67,6 +34,8 @@ class SpecLoader:
         self.spec = None
         self._content = None
         self._validated = False
+        self._reference_digests: dict[str, str] = {}
+        self._reference_root: str | None = None
 
     def load_and_validate(self) -> dict:
         """
@@ -80,6 +49,15 @@ class SpecLoader:
         """
         logger.info("Loading OpenAPI spec from: %s", self.source)
         self._validated = False
+        self._reference_digests = {}
+        self._reference_root = os.environ.get("OPENAPI_MCP_REFERENCE_ROOT")
+        reference_root = self._reference_root
+        if reference_root is not None and (
+            not reference_root or self.source.startswith(("http://", "https://"))
+        ):
+            raise SpecLoaderError(
+                "Reference root requires a local source and nonempty directory."
+            )
         self._load_content()
         self._parse_and_validate()
         self._validated = True
@@ -93,6 +71,14 @@ class SpecLoader:
                 "Internal error: no validated spec content available."
             )
         return hashlib.sha256(self._content.encode("utf-8")).hexdigest()
+
+    def reference_content_sha256(self) -> dict[str, str]:
+        """Return hashed relative identifiers and content hashes after successful loading."""
+        if not self._validated:
+            raise SpecLoaderError(
+                "Internal error: no validated reference content available."
+            )
+        return dict(self._reference_digests)
 
     def _load_content(self) -> None:
         """
@@ -138,6 +124,11 @@ class SpecLoader:
             SpecLoaderError: If the file cannot be read.
         """
         try:
+            reference_root = self._reference_root
+            if reference_root is not None:
+                bundler = DocumentBundler(self.source, reference_root)
+                self._content, _ = read_document(bundler.root, bundler.source)
+                return
             source_path = Path(self.source)
             logger.debug("Reading spec from file: %s", source_path)
             if not source_path.is_file():
@@ -145,6 +136,8 @@ class SpecLoader:
             with source_path.open("r", encoding="utf-8") as f:
                 self._content = f.read()
             logger.debug("Successfully read spec from file.")
+        except SpecLoaderError:
+            raise
         except FileNotFoundError as e:
             logger.exception("OpenAPI spec file not found at '%s'", self.source)
             err_msg = f"OpenAPI spec file not found at '{self.source}'"
@@ -168,12 +161,24 @@ class SpecLoader:
 
         try:
             logger.debug("Parsing spec content (YAML/JSON).")
-            self.spec = yaml.safe_load(self._content)
+            self.spec = load_yaml_document(self._content)
             if not isinstance(self.spec, dict):
                 err_msg = "Parsed specification is not a valid dictionary structure."
                 exception = SpecLoaderError(err_msg)
                 logger.error(err_msg, exc_info=exception)
                 raise exception  # noqa: TRY301
+
+            reference_root = self._reference_root
+            if reference_root is not None:
+                bundler = DocumentBundler(self.source, reference_root)
+                self.spec = bundler.bundle(
+                    self.spec,
+                    source_size=len(self._content.encode("utf-8")),
+                    _detached=True,
+                )
+                self._reference_digests = bundler.digests
+            else:
+                normalize_local_schema_anchors(self.spec)
 
             logger.debug("Validating OpenAPI spec structure.")
             validate_spec(self.spec)

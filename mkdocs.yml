@@ -39,6 +39,7 @@ nav:
       - Schema Validation: guides/schema-validation.md
       - Compatibility Checks: guides/compatibility-checks.md
       - Generation Provenance: guides/generation-provenance.md
+      - Document References: guides/document-references.md
       - Containers: guides/containers.md
       - Local Workflows: guides/local-workflows.md
       - MCP Inspector: guides/mcp-inspector.md
