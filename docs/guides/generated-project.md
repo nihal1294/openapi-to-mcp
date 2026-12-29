@@ -197,6 +197,6 @@ normalizes supported dialect declarations during conversion. It preserves
 remains supported. The `none` runtime validation option disables generated
 argument validation.
 
-Supply a single bundled specification. The loader can fetch the URL selected
-on the command line, but reference validation only uses that document. Bundle
-references to other files or URLs before generating a server.
+By default only references within the loaded document are resolved. You can
+opt in to [bounded local references](document-references.md) for multi-file
+specifications. Referenced URLs are never fetched automatically.

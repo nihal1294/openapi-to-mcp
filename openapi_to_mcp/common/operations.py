@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import unquote
+
+from openapi_to_mcp.common.exceptions import MappingError
 
 _FIXED_OPERATION_FIELDS = frozenset(
     {"get", "post", "put", "delete", "patch", "options", "head", "trace"}
@@ -36,7 +39,7 @@ def iter_operations(spec: dict[str, Any]) -> list[OperationRef]:
         operations.extend(
             _path_operations(
                 path,
-                path_item,
+                _resolve_path_item(spec, path_item),
                 supports_openapi_32_operations=supports_openapi_32_operations,
             )
         )
@@ -100,3 +103,50 @@ def _additional_operations(
 def _uses_openapi_32_operations(spec: dict[str, Any]) -> bool:
     version = spec.get("openapi")
     return isinstance(version, str) and version.startswith("3.2")
+
+
+def _resolve_path_item(
+    spec: dict[str, Any], path_item: dict[str, Any]
+) -> dict[str, Any]:
+    """Resolve Path Item refs while rejecting ambiguous overlapping siblings."""
+    visited: set[str] = set()
+    current = path_item
+    layers: list[dict[str, Any]] = []
+    while "$ref" in current:
+        ref = current["$ref"]
+        if not isinstance(ref, str) or not ref.startswith("#/") or ref in visited:
+            raise MappingError("Unsupported or cyclic Path Item reference.")
+        visited.add(ref)
+        layers.append({key: value for key, value in current.items() if key != "$ref"})
+        current = _local_path_item(spec, ref)
+    merged = dict(current)
+    for layer in reversed(layers):
+        if merged.keys() & layer.keys():
+            raise MappingError(
+                "Conflicting Path Item reference siblings are unsupported."
+            )
+        merged.update(layer)
+    return merged
+
+
+def _local_path_item(spec: dict[str, Any], ref: str) -> dict[str, Any]:
+    node: Any = spec
+    try:
+        for part in unquote(ref[2:]).split("/"):
+            key = part.replace("~1", "/").replace("~0", "~")
+            if isinstance(node, dict):
+                node = node[key]
+            elif (
+                isinstance(node, list)
+                and key.isascii()
+                and key.isdigit()
+                and (key == "0" or not key.startswith("0"))
+            ):
+                node = node[int(key)]
+            else:
+                raise KeyError(key)  # noqa: TRY301
+    except (KeyError, IndexError, ValueError, TypeError) as exc:
+        raise MappingError("Unresolved Path Item reference.") from exc
+    if not isinstance(node, dict):
+        raise MappingError("Path Item reference must resolve to an object.")
+    return node
