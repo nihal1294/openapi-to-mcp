@@ -21,6 +21,8 @@ dependencies = [
     "pyyaml==6.0.4",
     "jinja2==3.1.6",
     "openapi-spec-validator==0.9.0",
+    "jsonschema-path==0.5.0",
+    "referencing==0.37.0",
     "mcp==2.3.0",
     "rich==15.0.0",
     "rich-click==1.9.9",

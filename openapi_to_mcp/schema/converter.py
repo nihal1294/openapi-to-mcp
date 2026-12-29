@@ -4,6 +4,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from openapi_to_mcp.common.exceptions import SchemaError
+from openapi_to_mcp.schema.dialects import check_schema_dialects
 from openapi_to_mcp.schema.handlers.array_schema import ArraySchemaHandler
 from openapi_to_mcp.schema.handlers.base import INTERNAL_CYCLIC_REFERENCE_MARKER
 from openapi_to_mcp.schema.handlers.common import CommonSchemaHandler
@@ -143,6 +144,8 @@ class SchemaConverter:
         """Run a single schema handler with consistent error handling."""
         try:
             handler.handle(openapi_schema, json_schema)
+        except SchemaError:
+            raise
         except Exception as exc:
             err_msg = f"Error in schema handler {handler.__class__.__name__}: {exc}"
             if self._raise_on_error:
@@ -197,5 +200,6 @@ def openapi_schema_to_json_schema(
     Returns:
         The converted JSON Schema.
     """
+    check_schema_dialects(openapi_schema, full_spec)
     converter = SchemaConverter(full_spec, raise_on_error=raise_on_error)
     return converter.convert(openapi_schema)
