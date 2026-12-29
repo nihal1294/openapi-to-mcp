@@ -73,7 +73,7 @@ Public product documentation lives on GitHub Pages:
 - spec-readiness diagnostics with `doctor`
 - MCP-surface comparison with `diff`
 - repeatable generation policy with `mcpgen.yaml`
-- regeneration-safe custom tools via `src/custom/tools.ts`
+- preserved custom tools and optional [catalogs](docs/guides/catalog.md) for resources, prompts and completions
 - richer generated tool descriptions and input examples from spec metadata
 - optional grouped tool names with first-tag prefixes
 - optional request-scoped tool allowlists for streamable-http callers

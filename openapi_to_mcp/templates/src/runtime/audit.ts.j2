@@ -42,6 +42,9 @@ export function emitRequestAudit(
     return;
   }
   const caller = getRequestCallerContext();
+  const authHeaderNames = Object.entries(tool.securitySchemes ?? {})
+    .filter(([, scheme]) => String(scheme.type ?? '').toLowerCase() === 'apikey' && String(scheme.in ?? 'header').toLowerCase() === 'header')
+    .map(([name, scheme]) => typeof scheme.name === 'string' ? scheme.name : name);
   logEvent('info', 'tool_audit_request', {
     requestId,
     toolName,
@@ -50,7 +53,7 @@ export function emitRequestAudit(
     method: tool.method,
     path: tool.path,
     targetPath: requestContext.targetPath,
-    headers: redactHeaders(requestContext.headers, HEADER_REDACTIONS),
+    headers: redactHeaders(requestContext.headers, buildRedactionNames(HEADER_REDACTIONS, authHeaderNames)),
     query: requestContext.wholeQueryType ? '[REDACTED]' : redactNamedValues(requestContext.queryParams, buildRedactionNames(QUERY_REDACTIONS, requestContext.sensitiveQueryNames)),
     cookies: redactNamedValues(
       requestContext.cookies,

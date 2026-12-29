@@ -150,6 +150,11 @@ def openapi_operation_findings(  # noqa: C901, PLR0912, PLR0915
                     "in: querystring", f"{parameter_ref.location}.in", str(exc)
                 )
             )
+    if "swagger" not in spec:
+        for parameter_ref in parameters:
+            finding = _parameter_finding(spec, parameter_ref)
+            if finding is not None:
+                findings.append(finding)
     body = operation_ref.operation.get("requestBody")
     if body is not None:
         finding = _request_body_finding(
@@ -290,3 +295,36 @@ def _local_ref_tokens(ref: str) -> list[str]:
         token.replace("~1", "/").replace("~0", "~")
         for token in unquote(ref[2:]).split("/")
     ]
+
+
+def _parameter_finding(
+    spec: dict[str, Any], parameter_ref: _ParameterRef
+) -> OpenAPIFinding | None:
+    from openapi_to_mcp.common.exceptions import MappingError  # noqa: PLC0415
+    from openapi_to_mcp.mapping.parameters import validate_parameter  # noqa: PLC0415
+    from openapi_to_mcp.schema.converter import openapi_schema_to_json_schema  # noqa: PLC0415
+
+    if parameter_ref.invalid_ref or parameter_ref.invalid_array_ref:
+        return None
+    parameter = parameter_ref.parameter
+    if parameter.get("in") not in (
+        "path",
+        "query",
+        "header",
+        "cookie",
+    ) or not parameter.get("name"):
+        return None
+    try:
+        resolved = dict(parameter)
+        schema = resolved.get("schema")
+        if isinstance(schema, dict) and "$ref" in schema:
+            resolved["schema"] = resolve_local_schema(spec, schema)
+        validate_parameter(resolved, openapi_version=spec.get("openapi"))
+        if "content" not in resolved and isinstance(schema, (dict, bool)):
+            converted = openapi_schema_to_json_schema(schema, spec)
+            validate_parameter(
+                {**resolved, "schema": converted}, openapi_version=spec.get("openapi")
+            )
+    except (MappingError, ValueError) as exc:
+        return OpenAPIFinding("parameter", parameter_ref.location, str(exc))
+    return None

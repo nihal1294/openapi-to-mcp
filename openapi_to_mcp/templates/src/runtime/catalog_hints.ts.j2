@@ -1,0 +1,34 @@
+import type { Catalog } from './catalog.js';
+import { TOOL_ACCESS_MODE } from './config.js';
+
+const methods = [
+  'tools/list', 'resources/list', 'resources/templates/list', 'prompts/list',
+  'resources/read', 'server/discover',
+] as const;
+type Method = typeof methods[number];
+export type CatalogHints = Partial<Record<Method, { ttlMs: number; cacheScope?: 'public' | 'private' }>>;
+
+/** Client cache hints have no effect on the upstream request cache. */
+export function catalogHints(catalog: Catalog): CatalogHints {
+  const result: CatalogHints = {};
+  for (const [name, hint] of Object.entries(catalog.cacheHints ?? {})) {
+    const method = methods.find(value => value === name);
+    if (!method || !hint || !Number.isSafeInteger(hint.ttlMs) || hint.ttlMs < 0 ||
+        (hint.cacheScope !== undefined && hint.cacheScope !== 'public' && hint.cacheScope !== 'private')) {
+      throw new TypeError('Invalid catalog cache hint.');
+    }
+    const list = method.endsWith('/list');
+    const scoped = Boolean(catalog.authorize || catalog.snapshot ||
+      catalog.paginationScope || (list && catalog.pageSize) || TOOL_ACCESS_MODE !== 'off');
+    if (scoped) {
+      // Never permit reuse of a cursor, visibility decision or mutable snapshot.
+      result[method] = { ttlMs: 0, cacheScope: 'private' };
+    } else {
+      if (hint.cacheScope === 'public' && method === 'resources/read') {
+        throw new TypeError('Resource contents require private cache hints.');
+      }
+      result[method] = { ttlMs: hint.ttlMs, cacheScope: hint.cacheScope ?? 'private' };
+    }
+  }
+  return result;
+}

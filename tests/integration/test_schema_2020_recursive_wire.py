@@ -22,6 +22,7 @@ from tests.integration.test_query_serialization import _build
 @pytest.mark.parametrize("transport", ["stdio", "streamable-http"])
 def test_recursive_schemas_are_enforced_on_wire(tmp_path, transport) -> None:
     node = {
+        "$defs": {"self": {"$ref": "#/components/schemas/Node"}},
         "type": "object",
         "properties": {
             "value": {"type": "integer"},

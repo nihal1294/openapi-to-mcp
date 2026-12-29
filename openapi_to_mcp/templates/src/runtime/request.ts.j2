@@ -12,10 +12,12 @@ import {
   serializeQueryEntries,
   type QueryEntry,
 } from './query.js';
-import { applyCookieParam, applyQueryParam, serializeHeaderValue, serializePathValue } from './serialization.js';
+import { selectBaseURL } from './servers.js';
+import { applyCookieParam, serializeCookieParam, applyQueryParam, serializeHeaderValue, serializePathValue } from './serialization.js';
 
 export interface RequestContext {
   cookies: Record<string, string>;
+  cookiePairs?: Array<[string, string]>;
   headers: Record<string, string>;
   queryEntries: QueryEntry[];
   queryParams: Record<string, unknown>;
@@ -61,6 +63,8 @@ export function buildRequestContext(
   );
   requestContext.sensitiveCookieNames = authNames.cookies;
   requestContext.sensitiveQueryNames = authNames.query;
+  const ordered = requestContext.cookiePairs?.filter(([name]) => !Object.hasOwn(requestContext.cookies, name));
+  if (ordered?.length) applyCookieHeader(requestContext.headers, Object.create(null), ordered);
   applyDefaultAuthHeader(requestContext.headers);
   applyCookieHeader(requestContext.headers, requestContext.cookies);
   if (tool.requestBody && args.requestBody !== undefined && !(args.requestBody === null && tool.requestBody.form)) {
@@ -102,11 +106,17 @@ export async function executeHttpRequest(
   let adapterFailed = false;
   let adapterFailure: unknown;
   try {
+    if (!requestContext.targetPath.startsWith('/') || requestContext.targetPath.startsWith('//') || requestContext.targetPath.includes('\\')) {
+      throw createToolExecutionError('invalid_target_path', 'validation', false, 'Operation requires an origin-relative path.');
+    }
     const adapter = axios.getAdapter(axiosInstance.defaults.adapter);
     const limit = resolveResponseByteLimit(MAX_RESPONSE_BYTES, tool.execution?.maxResponseBytes);
     const stream = limit > 0 || Boolean(tool.responses?.length);
     const response = await axiosInstance.request({
       method: tool.method,
+      baseURL: selectBaseURL(tool),
+      allowAbsoluteUrls: false,
+      ...(!TARGET_API_BASE_URL ? { maxRedirects: 0 } : {}),
       url: requestContext.targetPath,
       params: requestContext.wholeQueryType ? { whole: true } : requestContext.queryParams,
       paramsSerializer: {
@@ -161,8 +171,9 @@ function applyParameterValues(
   let targetPath = tool.path;
   const queryEntries: QueryEntry[] = [];
   const queryParams: Record<string, unknown> = Object.create(null);
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  const cookies: Record<string, string> = {};
+  const headers: Record<string, string> = Object.assign(Object.create(null), { Accept: 'application/json' });
+  const cookies: Record<string, string> = Object.create(null);
+  const cookiePairs: Array<[string, string]> = [];
   let wholeQuery: string | null = null;
   let wholeQueryNames: string[] = [];
   let wholeQueryType: string | null = null;
@@ -210,7 +221,11 @@ function applyParameterValues(
       continue;
     }
     if (parameter.in === 'cookie') {
-      applyCookieParam(cookies, parameter, paramValue);
+      if (parameter.style === 'cookie') {
+        cookiePairs.push(...serializeCookieParam(parameter, paramValue));
+      } else {
+        applyCookieParam(cookies, parameter, paramValue);
+      }
     }
   }
   if (wholeQueryType && /[?#]/.test(targetPath)) {
@@ -218,6 +233,7 @@ function applyParameterValues(
   }
   return {
     cookies,
+    cookiePairs,
     headers,
     queryEntries,
     queryParams,
@@ -282,12 +298,14 @@ function applyDefaultAuthHeader(headers: Record<string, string>): void {
 
 function applyCookieHeader(
   headers: Record<string, string>,
-  cookies: Record<string, string>
+  cookies: Record<string, string>,
+  pairs: Array<[string, string]> = []
 ): void {
-  if (Object.keys(cookies).length === 0) {
+  const combined = [...pairs.filter(([name]) => !Object.hasOwn(cookies, name)), ...Object.entries(cookies)];
+  if (!combined.length) {
     return;
   }
-  const cookieHeader = Object.entries(cookies)
+  const cookieHeader = combined
     .map(([key, value]) => `${key}=${value}`)
     .join('; ');
   headers.Cookie = headers.Cookie ? `${headers.Cookie}; ${cookieHeader}` : cookieHeader;

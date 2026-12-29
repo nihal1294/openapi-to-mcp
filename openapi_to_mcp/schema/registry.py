@@ -7,30 +7,17 @@ from typing import Any
 
 from openapi_to_mcp.common.exceptions import SchemaError
 from openapi_to_mcp.schema.anchors import resolve_anchor
-from openapi_to_mcp.schema.converter import (
-    SchemaConverter,
-    openapi_schema_to_json_schema,
-)
+from openapi_to_mcp.schema.converter import SchemaConverter
 from openapi_to_mcp.schema.dialects import (
     _children,
     _resolve_local,
     check_schema_dialects,
 )
 from openapi_to_mcp.schema.fidelity import check_schema_fidelity
+from openapi_to_mcp.schema.reachability import reachable_nodes, same_instance_children
 
 _MAX_NODES = 4096
 _MAX_DEFINITIONS = 64
-_PROGRESS_SINGLE = {
-    "items",
-    "contains",
-    "unevaluatedItems",
-    "additionalItems",
-    "additionalProperties",
-    "unevaluatedProperties",
-    "propertyNames",
-}
-_PROGRESS_MAP = {"properties", "patternProperties"}
-_PROGRESS_ARRAY = {"prefixItems"}
 
 
 class SchemaRegistry:
@@ -50,11 +37,15 @@ class SchemaRegistry:
             schema, self.spec, reject_recursive=False, allow_dynamic=True
         )
         nodes, edges, same_instance_edges = _graph(schema, self.spec)
+        reachable = reachable_nodes(id(schema), edges)
+        nodes = {key: value for key, value in nodes.items() if key in reachable}
         dynamic = any(
             "$dynamicRef" in node or "$dynamicAnchor" in node for node in nodes.values()
         )
         if not dynamic and not _cyclic(nodes, edges):
-            return openapi_schema_to_json_schema(schema, self.spec, raise_on_error=True)
+            converter = SchemaConverter(self.spec, raise_on_error=True)
+            converter.root_schema = schema
+            return converter.convert(schema)
         if not SchemaConverter(self.spec).is_modern_openapi:
             raise SchemaError(
                 "Recursive or dynamic schemas require OpenAPI 3.1 or later"
@@ -144,35 +135,30 @@ def _graph(
         identity = id(node)
         nodes[identity] = node
         all_children = [child for child in _children(node) if isinstance(child, dict)]
-        same_children = _same_children(node)
+        # Declarations and contentSchema are discovered but do not apply by
+        # themselves. A $ref to a declaration adds an evaluation edge below.
+        evaluation = {
+            key: value
+            for key, value in node.items()
+            if key not in {"$defs", "definitions", "contentSchema"}
+        }
+        evaluated_children = _children(evaluation)
+        same_children = same_instance_children(node)
         ref = node.get("$dynamicRef", node.get("$ref"))
         if isinstance(ref, str):
             target = _target(ref, spec, schema)
             all_children.append(target)
+            evaluated_children.append(target)
             same_children.append(target)
         children = [child for child in all_children if isinstance(child, dict)]
-        edges[identity] = {id(child) for child in children}
+        edges[identity] = {
+            id(child) for child in evaluated_children if isinstance(child, dict)
+        }
         same[identity] = {
             id(child) for child in same_children if isinstance(child, dict)
         }
         pending.extend(children)
     return nodes, edges, same
-
-
-def _same_children(node: dict[str, Any]) -> list[object]:
-    children: list[object] = []
-    for key, value in node.items():
-        if key in _PROGRESS_SINGLE or key in _PROGRESS_MAP or key in _PROGRESS_ARRAY:
-            continue
-        if key in {"not", "if", "then", "else", "contentSchema"}:
-            children.append(value)
-        elif key in {"allOf", "anyOf", "oneOf"} and isinstance(value, list):
-            children.extend(value)
-        elif key in {"dependentSchemas", "$defs", "definitions"} and isinstance(
-            value, dict
-        ):
-            children.extend(value.values())
-    return children
 
 
 def _cyclic(nodes: dict[int, dict], edges: dict[int, set[int]]) -> bool:

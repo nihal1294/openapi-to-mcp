@@ -1,0 +1,72 @@
+[
+  {
+    "key": "mcp-resources-declaration-example",
+    "source": "https://modelcontextprotocol.io/specification/2025-11-25/server/resources#capabilities",
+    "revision": "2025-11-25",
+    "role": "generated server",
+    "scope": "configured resource capability declaration and scoped paginated list/read example",
+    "component": "generated TypeScript server",
+    "requirement_level": "MUST: declare resources; list/read are bounded examples",
+    "applicability": "applicable",
+    "reason": "Configured resource catalog and authorized caller; legacy initialization.",
+    "nodes": [
+      "tests/integration/test_catalog_wire.py::test_catalog_wire"
+    ]
+  },
+  {
+    "key": "mcp-prompts-declaration-example",
+    "source": "https://modelcontextprotocol.io/specification/2025-11-25/server/prompts#capabilities",
+    "revision": "2025-11-25",
+    "role": "generated server",
+    "scope": "configured prompt capability declaration, list and argument retrieval example",
+    "component": "generated TypeScript server",
+    "requirement_level": "MUST: declare prompts; list/get are bounded examples",
+    "applicability": "applicable",
+    "reason": "Configured prompt catalog and authorized caller; legacy initialization.",
+    "nodes": [
+      "tests/integration/test_catalog_wire.py::test_catalog_wire"
+    ]
+  },
+  {
+    "key": "mcp-completions-declaration-example",
+    "source": "https://modelcontextprotocol.io/specification/2025-11-25/server/utilities/completion#capabilities",
+    "revision": "2025-11-25",
+    "role": "generated server",
+    "scope": "configured completion capability declaration and resource template suggestions example",
+    "component": "generated TypeScript server",
+    "requirement_level": "MUST: declare completions; bounded example",
+    "applicability": "applicable",
+    "reason": "Configured completion provider and authorized caller; legacy initialization.",
+    "nodes": [
+      "tests/integration/test_catalog_wire.py::test_catalog_wire"
+    ]
+  },
+  {
+    "key": "mcp-catalog-cache-hints",
+    "source": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools",
+    "revision": "2026-07-28",
+    "role": "generated server",
+    "scope": "static public tool list lifetime and private zero lifetime on mutable lists",
+    "component": "generated TypeScript server",
+    "requirement_level": "cacheScope and ttlMs on tools/list",
+    "applicability": "applicable",
+    "reason": "Configured cache hints on modern HTTP.",
+    "nodes": [
+      "tests/integration/test_catalog_cache_hints.py::test_client_cache_hints"
+    ]
+  },
+  {
+    "key": "mcp-dynamic-tools",
+    "source": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools",
+    "revision": "2026-07-28",
+    "role": "generated server",
+    "scope": "tool snapshot refresh, invalidated cursors and stale handler rejection",
+    "component": "generated TypeScript server",
+    "requirement_level": "tools/list and tools/call with dynamic visibility",
+    "applicability": "applicable",
+    "reason": "An application-owned snapshot with a trusted pagination binding.",
+    "nodes": [
+      "tests/integration/test_dynamic_catalog_wire.py::test_dynamic_tools_refresh"
+    ]
+  }
+]

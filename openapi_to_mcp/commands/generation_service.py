@@ -136,6 +136,7 @@ def generate_project(request: GenerationRequest) -> None:
             if request.source.startswith(("http://", "https://"))
             else "file",
             spec_digest=loader.loaded_text_sha256(),
+            reference_digests=loader.reference_content_sha256(),
             settings=request.settings,
             policy=request.policy_config,
         )
@@ -143,7 +144,12 @@ def generate_project(request: GenerationRequest) -> None:
     _validate_transport(request)
     logger.info("Mapping OpenAPI paths to MCP tools...")
     prepared = prepare_tools(
-        spec, behavior=request.settings.behavior, policy=request.policy_config
+        spec,
+        behavior=request.settings.behavior,
+        policy=request.policy_config,
+        document_url=request.source
+        if request.source.startswith(("http://", "https://"))
+        else None,
     )
     mapper, tools = prepared.mapper, prepared.tools
     for warning in prepared.warnings:

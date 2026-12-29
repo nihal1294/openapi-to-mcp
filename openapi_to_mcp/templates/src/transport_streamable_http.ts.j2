@@ -1,9 +1,14 @@
+import { getCatalog } from './custom/catalog.js';
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from '@modelcontextprotocol/node';
 import { createMcpHandler, isInitializeRequest, isJsonContentType, isLegacyRequest } from '@modelcontextprotocol/server';
 import { OpenApiMcpServer } from './server.js';
 import { ToolExecutor } from './runtime/executor.js';
+import { tools } from './runtime/generated.js';
+import { getCustomTools } from './custom/tools.js';
+import { filterToolsForCaller } from './runtime/tool_access.js';
+{% include 'src/runtime/tool_headers.ts.j2' %}
 import * as console from 'console';
 import { TOOL_IDENTITY_HEADER } from './runtime/config.js';
 import {
@@ -48,8 +53,9 @@ const readiness = createReadiness();
 // Modern HTTP has no sessions. Share application budgets and cache across its
 // short-lived protocol servers; legacy sessions retain their own executors.
 const modernExecutor = new ToolExecutor();
+const modernCatalog = getCatalog();
 const modernHandler = createMcpHandler(
-  () => new OpenApiMcpServer(modernExecutor).server,
+  () => new OpenApiMcpServer(modernExecutor, modernCatalog).server,
   { legacy: 'reject', maxRequestBodySize: 1024 * 1024 }
 );
 const handleModern = toNodeHandler(modernHandler, { maxRequestBodySize: 1024 * 1024 });
@@ -150,6 +156,15 @@ async function start(): Promise<void> {
       const webRequest = await toWebRequest(req, req.body, { maxRequestBodySize: 1024 * 1024 });
       if (!await isLegacyRequest(webRequest, req.body, { maxRequestBodySize: 1024 * 1024 })) {
         await withRequestCallerContext(callerContext, async () => {
+          const body = req.body as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: { _meta?: Record<string, unknown> } } | null;
+          if (req.method === 'POST' && body?.jsonrpc === '2.0' && body.method === 'tools/call'
+              && (body.id === null || typeof body.id === 'string' || (typeof body.id === 'number' && Number.isFinite(body.id)))
+              && req.headers['mcp-protocol-version'] === '2026-07-28'
+              && body.params?._meta?.['io.modelcontextprotocol/protocolVersion'] === '2026-07-28'
+              && !toolHeadersMatch(body, req.headers, filterToolsForCaller([...tools, ...getCustomTools().map(({ tool }) => tool)]))) {
+            res.status(400).json({ jsonrpc: '2.0', error: { code: -32020, message: 'HeaderMismatch' }, id: body.id ?? null });
+            return;
+          }
           await handleModern(req, res, req.body);
         });
         return;

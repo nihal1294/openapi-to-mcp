@@ -1,0 +1,16 @@
+[
+  {
+    "key": "oas-reference-provenance-example",
+    "source": "https://spec.openapis.org/oas/v3.1.0.html#path-item-object",
+    "revision": "3.1.0",
+    "role": "generator",
+    "scope": "external local Path Item reference, inherited parameter, summary and provenance fingerprint",
+    "component": "schema mapper",
+    "requirement_level": "Path Item $ref and parameters; bounded example",
+    "applicability": "applicable",
+    "reason": "Local reference bundle with inherited path parameter.",
+    "nodes": [
+      "tests/integration/test_document_references_provenance.py::test_reference_provenance_and_inherited_path_parameters"
+    ]
+  }
+]

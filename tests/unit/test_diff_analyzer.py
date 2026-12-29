@@ -112,6 +112,7 @@ def test_diff_analyzer_reports_rename_and_contract_changes() -> None:
         "input_schema_changed",
         "output_schema_changed",
         "auth_changed",
+        "runtime_changed",
     ]
 
 

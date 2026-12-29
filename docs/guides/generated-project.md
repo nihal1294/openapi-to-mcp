@@ -18,7 +18,7 @@ A generated project is a standalone Node.js/TypeScript MCP server.
 
 - `src/index.ts`: runtime entrypoint
 - `src/server.ts`: thin MCP server shell and request wiring
-- `src/custom/tools.ts`: preserved custom tool entry point for user-owned extensions
+- `src/custom/tools.ts` and `src/custom/catalog.ts` hold application-owned extensions. Regeneration preserves both files.
 - `src/runtime/generated.ts`: public tool definitions and runtime metadata registry
 - `src/runtime/executor.ts`: HTTP execution, concurrency, auth, and request shaping
 - `src/runtime/*.ts`: focused generated runtime helpers for config, validation, auth, errors, and serialization
@@ -37,9 +37,8 @@ Only two generation targets exist:
 Both transports support the 2026-07-28 protocol and legacy 2025-era clients.
 Modern clients use per-request metadata and discovery; legacy clients initialize a
 session. HTTP modern requests do not use a session ID, while legacy HTTP uses
-stateful sessions. The generated server advertises tools, not resources or other
-optional capabilities. The SDK handles protocol negotiation and wire projection;
-this does not imply support for every optional MCP feature.
+stateful sessions. Generated servers advertise tools by default. Use the preserved
+[catalog](catalog.md) to configure resources, prompts and completion.
 
 The modern HTTP transport creates a protocol server per request and shares one
 process-local executor across those requests. Its concurrency, rate, retry and
@@ -160,7 +159,7 @@ also override `MCP_CACHE_MAX_ENTRIES`.
 
 Generated projects reserve `src/custom/` for user-owned extensions.
 
-- `src/custom/tools.ts` is created only when missing
+- `src/custom/tools.ts` and `src/custom/catalog.ts` are created only when missing
 - regeneration does not overwrite files under `src/custom/`
 - `src/server.ts` imports custom tools from `src/custom/tools.ts`
 
@@ -201,6 +200,6 @@ Generated servers validate inputs using JSON Schema 2020-12. The
 tuple validation, conditional assertions, recursive inputs and limitations.
 Use `--runtime-validation none` to disable generated argument validation.
 
-Supply a single bundled specification. The loader can fetch the URL selected
-on the command line, but reference validation only uses that document. Bundle
-references to other files or URLs before generating a server.
+By default only references within the loaded document are resolved. You can
+opt in to [bounded local references](document-references.md) for multi-file
+specifications. Referenced URLs are never fetched automatically.

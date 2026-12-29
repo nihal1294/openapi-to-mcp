@@ -138,6 +138,8 @@ the complete request, including JSON and base64 overhead.
 
 ## Safe customization
 
+- Use `src/custom/catalog.ts` for optional resources, prompts and completions.
+
 - `src/custom/tools.ts` is the preserved entry point for user-owned MCP tools.
 - Files under `src/custom/` are not overwritten on regeneration.
 - Generated files like `src/server.ts`, `src/runtime/*.ts`, and `src/transport.ts`

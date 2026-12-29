@@ -209,6 +209,7 @@ def build_provenance(
     spec_digest: str,
     settings: GenerationSettings,
     policy: PolicyConfig | None,
+    reference_digests: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build a v1 record without exposing source or policy projection values."""
     if (
@@ -225,7 +226,7 @@ def build_provenance(
         version = metadata.version("openapi-to-mcp-cli")
     except metadata.PackageNotFoundError:
         version = None
-    return {
+    record = {
         "schema_version": 1,
         "generator": {"distribution": "openapi-to-mcp-cli", "version": version},
         "spec": {
@@ -251,3 +252,25 @@ def build_provenance(
             "excluded": _EXCLUDED,
         },
     }
+    if reference_digests is not None:
+        if type(reference_digests) is not dict or any(
+            not _is_sha256(key) or not _is_sha256(value)
+            for key, value in reference_digests.items()
+        ):
+            raise _invalid()
+        if reference_digests:
+            record["spec"]["references_digest"] = {
+                "algorithm": "sha256",
+                "scope": "loaded-reference-identities-and-text-sha256-v1",
+                "value": _digest(reference_digests),
+                "count": len(reference_digests),
+            }
+    return record
+
+
+def _is_sha256(value: object) -> bool:
+    return (
+        type(value) is str
+        and len(value) == _SHA256_HEX_LENGTH
+        and all(character in "0123456789abcdef" for character in value)
+    )

@@ -1,0 +1,56 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
+import { getRequestCallerContext } from './request_context.js';
+import type { Catalog } from './catalog.js';
+
+const MAX_STRING = 4096;
+const MAX_CURSORS = 256;
+const MAX_CURSORS_PER_CALLER = 8;
+const CURSOR_TTL_MS = 300_000;
+type Cursor = { kind: string; caller: string; keys: string; offset: number; expires: number };
+const cursorStores = new WeakMap<object, Map<string, Cursor>>();
+function invalid(message: string): never { throw new ProtocolError(ProtocolErrorCode.InvalidParams, message); }
+function bounded(value: string): void { if (value.length > MAX_STRING) invalid('Catalog input is too long.'); }
+
+/** Construct a paginator using bounded, process-local cursor state. */
+export function createCatalogPaginator(catalog: Catalog) {
+  const size = catalog.pageSize ?? 100;
+  if (!Number.isInteger(size) || size < 1 || size > 100) throw new Error('Catalog pageSize must be between 1 and 100.');
+  let cursors = cursorStores.get(catalog);
+  if (!cursors) {
+    cursors = new Map<string, Cursor>();
+    cursorStores.set(catalog, cursors);
+  }
+  return function page<T>(kind: string, items: T[], keys: string[], cursor?: string): { items: T[]; nextCursor?: string } {
+    const now = Date.now();
+    for (const [token, entry] of cursors) if (entry.expires <= now) cursors.delete(token);
+    const context = getRequestCallerContext();
+    const scope = catalog.paginationScope?.(context) ?? (context.transport === 'stdio' ? 'stdio' : '');
+    if (!scope && (cursor || items.length > size)) invalid('HTTP catalog pagination requires a trusted paginationScope.');
+    bounded(scope);
+    const caller = JSON.stringify([context.transport, scope]);
+    const signature = createHash('sha256').update(JSON.stringify(keys)).digest('base64url');
+    let offset = 0;
+    if (cursor) {
+      bounded(cursor);
+      const entry = cursors.get(cursor);
+      if (!entry || entry.kind !== kind || entry.caller !== caller || entry.keys !== signature) invalid('Invalid or expired catalog cursor.');
+      offset = entry.offset;
+      // Only a valid owner, method and snapshot may consume a cursor.
+      cursors.delete(cursor);
+    }
+    const result: { items: T[]; nextCursor?: string } = { items: items.slice(offset, offset + size) };
+    if (offset + size < items.length) {
+      const ownCursors = [...cursors.entries()].filter(([, entry]) => entry.caller === caller);
+      if (ownCursors.length >= MAX_CURSORS_PER_CALLER || cursors.size >= MAX_CURSORS) {
+        const oldestOwn = ownCursors[0];
+        if (!oldestOwn) invalid('Too many active catalog cursors.');
+        cursors.delete(oldestOwn[0]);
+      }
+      const token = randomBytes(24).toString('base64url');
+      cursors.set(token, { kind, caller, keys: signature, offset: offset + size, expires: now + CURSOR_TTL_MS });
+      result.nextCursor = token;
+    }
+    return result;
+  };
+}

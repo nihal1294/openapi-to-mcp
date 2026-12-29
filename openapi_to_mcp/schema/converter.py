@@ -165,14 +165,16 @@ class SchemaConverter:
         if siblings.keys() <= {*annotations, "default", "examples"}:
             return {**target, **siblings}
 
-        # Even disjoint keys can interact if flattened, e.g. additionalProperties
-        # in the target must not see properties declared alongside the reference.
-        # Keep branch-specific defaults and examples scoped to their own schemas.
-        result: dict[str, Any] = {"allOf": [target, siblings]}
-        for branch in (target, siblings):
-            for key in (*annotations, "type"):
-                if key in branch:
-                    result[key] = branch[key]
+        # Keep the referenced schema in its own applicator so its
+        # additionalProperties cannot see sibling properties. Sibling
+        # unevaluated keywords must remain outside that applicator to observe
+        # annotations from the referenced schema and sibling allOf branches.
+        result: dict[str, Any] = {
+            key: target[key] for key in (*annotations, "type") if key in target
+        }
+        result.update(siblings)
+        sibling_all_of = result.pop("allOf", [])
+        result["allOf"] = [target, *sibling_all_of]
         if target.pop(INTERNAL_CYCLIC_REFERENCE_MARKER, False):
             result[INTERNAL_CYCLIC_REFERENCE_MARKER] = True
         return result

@@ -39,6 +39,7 @@ def prepare_tools(
     behavior: GenerationBehavior,
     policy: PolicyConfig | None,
     trace: bool = False,
+    document_url: str | None = None,
 ) -> PreparedTools:
     """Prepare tools using exactly the generation mapping and policy pipeline."""
     rows: list[dict[str, Any]] | None = [] if trace else None
@@ -49,6 +50,7 @@ def prepare_tools(
         on_schema_error=behavior.on_schema_error,
         policy_config=policy,
         trace=rows,
+        document_url=document_url,
     )
     tools = apply_description_mode(mapper.map_tools(), behavior.tool_descriptions)
     if rows is not None:

@@ -73,16 +73,16 @@ def test_generated_runtime_serializes_query_values_per_parameter(
     assert "preserved=a/b?c" in request_target
     assert "encoded=a%2Fb%3Fc" in request_target
     assert "percent=already%2Fencoded" in request_target
-    assert "space=hello+world" in request_target
+    assert "space=hello%20world" in request_target
     assert "danger=x%23y%26z%3Dq%2B%5Bbrackets%5D" in request_target
     assert "&z=q" not in request_target
-    assert "tags[]=first%2Fvalue&tags[]=two%26three" in request_target
+    assert "tags=first%2Fvalue&tags=two%26three" in request_target
     assert "filter=value/with?query" in request_target
-    assert "deep[name]=a%2Fb" in request_target
+    assert "deep%5Bname%5D=a%2Fb" in request_target
     assert request_target.count("q=final") == 1
     assert "q=from-object" not in request_target
-    assert "foo[]=literal&foo=plain" in request_target
-    assert "auth[]=visible" in request_target
+    assert "foo%5B%5D=literal&foo=plain" in request_target
+    assert "auth%5B%5D=visible" in request_target
     assert "auth=token%2Fwith%26delimiters%3Dhere%23" in request_target
 
 

@@ -113,6 +113,8 @@ def _extract_explicit_example(
 
     for example_maybe_ref in examples.values():
         example = _resolve_example_ref(example_maybe_ref, resolve_ref)
+        if "dataValue" in example:
+            return example["dataValue"]
         if "value" in example:
             return example["value"]
     return _MISSING
@@ -139,6 +141,8 @@ def _resolve_example_ref(
     ref_path = example_maybe_ref.get("$ref")
     if not isinstance(ref_path, str):
         return example_maybe_ref
+    if not ref_path.startswith("#/"):
+        return {}
     resolved = resolve_ref(ref_path)
     if not isinstance(resolved, dict):
         return {}

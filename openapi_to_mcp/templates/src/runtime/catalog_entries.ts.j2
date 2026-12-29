@@ -1,0 +1,47 @@
+import { UriTemplate } from '@modelcontextprotocol/server';
+import type { Catalog, CatalogPrompt, CatalogResource, CatalogTemplate } from './catalog.js';
+import type { CustomToolDefinition } from './generated.js';
+
+const MAX_ENTRIES = 1000;
+const MAX_STRING = 4096;
+
+function unique(values: string[], kind: string): void {
+  if (values.length > MAX_ENTRIES || new Set(values).size !== values.length || values.some((v) => !v || v.length > MAX_STRING)) {
+    throw new Error(`Invalid or duplicate ${kind} catalog entries.`);
+  }
+}
+export function dynamicCatalogTools(catalog: Catalog): { tools: CustomToolDefinition[]; revision: string } {
+  const current = catalog.snapshot?.();
+  const tools = [...(current?.tools ?? [])];
+  if (current?.tools !== undefined && (!current.toolsRevision || current.toolsRevision.length > MAX_STRING)) {
+    throw new Error('A bounded toolsRevision is required for dynamic tools.');
+  }
+  unique(tools.map((item) => item.tool.name), 'dynamic tool');
+  return { tools, revision: current?.toolsRevision ?? '' };
+}
+
+export function catalogEntries(catalog: Catalog): {
+  resources: CatalogResource[];
+  templates: Array<CatalogTemplate & { uri: UriTemplate }>;
+  prompts: CatalogPrompt[];
+} {
+  const current = catalog.snapshot?.() ?? catalog;
+  const resources = [...(current.resources ?? [])];
+  const templates = [...(current.templates ?? [])].map((item) => ({
+    ...item,
+    uri: new UriTemplate(item.template.uriTemplate),
+  }));
+  const prompts = [...(current.prompts ?? [])];
+  unique(resources.map((x) => x.resource.uri), 'resource');
+  for (const item of resources) {
+    try { new URL(item.resource.uri); } catch { throw new Error('Resource URI must be absolute.'); }
+  }
+  for (const item of templates) {
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(item.template.uriTemplate) && !/^[a-zA-Z][a-zA-Z0-9+.-]*:[^\s]/.test(item.template.uriTemplate)) throw new Error('Resource template URI must be absolute.');
+    if (/\s/.test(item.template.uriTemplate)) throw new Error('Resource template URI cannot contain whitespace.');
+  }
+  unique(templates.map((x) => x.template.uriTemplate), 'resource template');
+  unique(prompts.map((x) => x.prompt.name), 'prompt');
+  for (const item of prompts) unique((item.prompt.arguments ?? []).map((arg) => arg.name), 'prompt argument');
+  return { resources, templates, prompts };
+}

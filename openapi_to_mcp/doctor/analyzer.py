@@ -4,8 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from openapi_to_mcp.common import MappingError
 from openapi_to_mcp.common.openapi_compatibility import openapi_operation_findings
-from openapi_to_mcp.common.operations import OperationRef, iter_operations
+from openapi_to_mcp.common.operations import (
+    OperationRef,
+    PathItemError,
+    iter_operation_results,
+)
 from openapi_to_mcp.common.spec_compatibility import swagger_operation_findings
 from openapi_to_mcp.doctor.models import DoctorReport
 from openapi_to_mcp.doctor.openapi import report_openapi_compatibility
@@ -44,7 +49,17 @@ class DoctorAnalyzer:
         """Return a diagnostics report for the current spec."""
         report = DoctorReport(source=source)
         self._check_base_url(report)
-        discovered_operations = list(self._iter_operations())
+        discovered_operations = []
+        for item in iter_operation_results(self.spec):
+            if isinstance(item, PathItemError):
+                report.add_error(
+                    "path_item_reference",
+                    str(item.error),
+                    f"paths.{item.path}",
+                    "Fix the Path Item reference or remove conflicting sibling fields.",
+                )
+            else:
+                discovered_operations.append(item)
         if not discovered_operations:
             report.add_error(
                 "no_http_operations",
@@ -93,9 +108,6 @@ class DoctorAnalyzer:
             "`run` will require `--target-api-base-url` or an env override.",
         )
 
-    def _iter_operations(self) -> list[OperationRef]:
-        return iter_operations(self.spec)
-
     def _selected_operations(
         self, operations: list[OperationRef]
     ) -> list[OperationRef]:
@@ -141,14 +153,17 @@ class DoctorAnalyzer:
                 operation_ref.operation,
             )
             requirements = operation_security(self.spec, operation_ref.operation)
+            try:
+                schemes = operation_security_schemes(self.spec, requirements)
+            except MappingError:
+                # Keep doctor available to report malformed references below.
+                schemes = {}
             tool = {
                 "name": allocated_name,
                 "_original_method": operation_ref.method,
                 "_original_path": operation_ref.path,
                 "_original_security": requirements,
-                "_original_security_schemes": operation_security_schemes(
-                    self.spec, requirements
-                ),
+                "_original_security_schemes": schemes,
             }
             if preview_swagger_findings(findings, tool, self.policy_config):
                 # Selected operations with effective findings fail before registration.

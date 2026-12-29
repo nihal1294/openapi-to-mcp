@@ -1,8 +1,10 @@
 import type { ToolParameterMetadata } from './generated.js';
+import { createToolExecutionError } from './errors.js';
 import {
-  addQueryEntry,
+  addEncodedQueryEntry,
   clearQueryEntries,
-  replaceQueryEntry,
+  encodeQueryToken,
+  encodeBracketFormToken,
   type QueryEntry,
 } from './query.js';
 
@@ -19,8 +21,22 @@ function stringifyValue(value: unknown): string {
   return JSON.stringify(value);
 }
 
+function requireFlatValue(value: unknown): void {
+  if (!value || typeof value !== 'object') return;
+  for (const item of Object.values(value)) {
+    if (item !== null && typeof item === 'object') {
+      throw createToolExecutionError('unsupported_parameter_value', 'validation', false,
+        'Nested parameter values require a supported content media type.');
+    }
+  }
+}
+
 function encodePathToken(value: unknown): string {
-  return encodeURIComponent(stringifyValue(value));
+  const text = stringifyValue(value);
+  if (text === '.' || text === '..') {
+    throw createToolExecutionError('invalid_path_parameter', 'validation', false, 'Path parameter cannot be a dot segment.');
+  }
+  return encodeURIComponent(text);
 }
 
 function serializePathObject(
@@ -55,6 +71,10 @@ export function serializePathValue(
   parameter: ToolParameterMetadata,
   value: unknown
 ): string {
+  if (parameter.content_type) {
+    return encodePathToken(parameter.content_type === 'application/json' ? JSON.stringify(value) : value);
+  }
+  requireFlatValue(value);
   const style = parameter.style ?? 'simple';
   const explode = parameter.explode ?? false;
   const encodedParamName = encodeURIComponent(parameter.name);
@@ -95,67 +115,67 @@ export function applyQueryParam(
   parameter: ToolParameterMetadata,
   value: unknown
 ): void {
+  if (!parameter.content_type) requireFlatValue(value);
   const style = parameter.style ?? 'form';
-  const explode = parameter.explode ?? true;
+  const explode = parameter.explode ?? (style === 'form');
   const allowReserved = parameter.allow_reserved === true;
+  const bracketForm = parameter.serialization_profile === 'bracket-form';
+  const token = (item: unknown) => bracketForm
+    ? encodeBracketFormToken(stringifyValue(item))
+    : encodeQueryToken(stringifyValue(item), allowReserved);
+  const clearedNames = new Set<string>();
+  const emit = (name: string, serialized: string) => {
+    if (name !== parameter.name && !clearedNames.has(name)) {
+      clearQueryEntries(queryEntries, name);
+      clearedNames.add(name);
+    }
+    queryParams[name] = serialized;
+    addEncodedQueryEntry(queryEntries, name, serialized, parameter.name, bracketForm);
+  };
+  clearQueryEntries(queryEntries, parameter.name);
+  if (parameter.content_type) {
+    const content = parameter.content_type === 'application/json'
+      ? JSON.stringify(value) : stringifyValue(value);
+    emit(parameter.name, token(content));
+    return;
+  }
   if (style === 'deepObject' && value && typeof value === 'object' && !Array.isArray(value)) {
-    for (const [key, objectValue] of Object.entries(value as Record<string, unknown>)) {
-      const name = `${parameter.name}[${key}]`;
-      queryParams[name] = stringifyValue(objectValue);
-      replaceQueryEntry(queryEntries, name, objectValue, allowReserved);
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      emit(`${parameter.name}[${key}]`, token(item));
     }
     return;
   }
-  if (style === 'spaceDelimited' && Array.isArray(value)) {
-    const serialized = value.map((item) => stringifyValue(item)).join(' ');
-    queryParams[parameter.name] = serialized;
-    replaceQueryEntry(queryEntries, parameter.name, serialized, allowReserved);
-    return;
-  }
-  if (style === 'pipeDelimited' && Array.isArray(value)) {
-    const serialized = value.map((item) => stringifyValue(item)).join('|');
-    queryParams[parameter.name] = serialized;
-    replaceQueryEntry(queryEntries, parameter.name, serialized, allowReserved);
-    return;
-  }
   if (Array.isArray(value)) {
-    queryParams[parameter.name] = explode
-      ? value.map((item) => stringifyValue(item))
-      : value.map((item) => stringifyValue(item)).join(',');
-    clearQueryEntries(queryEntries, parameter.name);
-    if (explode) {
-      for (const item of value) {
-        addQueryEntry(queryEntries, `${parameter.name}[]`, item, allowReserved, parameter.name);
-      }
+    if (style === 'deepObject' && bracketForm) {
+      for (const item of value) emit(`${parameter.name}[]`, token(item));
+    } else if (style === 'form' && explode) {
+      for (const item of value) emit(parameter.name, token(item));
     } else {
-      addQueryEntry(queryEntries, parameter.name, queryParams[parameter.name], allowReserved);
+      const separator = style === 'spaceDelimited' ? '%20' : style === 'pipeDelimited' ? '%7C' : ',';
+      emit(parameter.name, value.map(token).join(separator));
     }
     return;
   }
   if (value && typeof value === 'object') {
-    const objectValue = value as Record<string, unknown>;
-    if (explode) {
-      for (const [key, objectItem] of Object.entries(objectValue)) {
-        queryParams[key] = stringifyValue(objectItem);
-        replaceQueryEntry(queryEntries, key, objectItem, allowReserved);
-      }
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (style === 'form' && explode) {
+      for (const [key, item] of entries) emit(key, token(item));
     } else {
-      const serialized = Object.entries(objectValue)
-        .flatMap(([key, objectItem]) => [key, stringifyValue(objectItem)])
-        .join(',');
-      queryParams[parameter.name] = serialized;
-      replaceQueryEntry(queryEntries, parameter.name, serialized, allowReserved);
+      emit(parameter.name, entries.flatMap(([key, item]) => [token(key), token(item)]).join(','));
     }
     return;
   }
-  queryParams[parameter.name] = stringifyValue(value);
-  replaceQueryEntry(queryEntries, parameter.name, value, allowReserved);
+  emit(parameter.name, token(value));
 }
 
 export function serializeHeaderValue(
   parameter: ToolParameterMetadata,
   value: unknown
 ): string {
+  if (parameter.content_type) {
+    return parameter.content_type === 'application/json' ? JSON.stringify(value) : stringifyValue(value);
+  }
+  requireFlatValue(value);
   const explode = parameter.explode ?? false;
   if (Array.isArray(value)) {
     return value.map((item) => stringifyValue(item)).join(',');
@@ -171,23 +191,42 @@ export function applyCookieParam(
   parameter: ToolParameterMetadata,
   value: unknown
 ): void {
-  const explode = parameter.explode ?? true;
-  if (Array.isArray(value)) {
-    cookieValues[parameter.name] = value.map((item) => stringifyValue(item)).join(',');
+  if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(parameter.name)) {
+    throw createToolExecutionError('invalid_cookie_value', 'validation', false, 'Invalid cookie name.');
+  }
+  if (parameter.content_type) {
+    const text = parameter.content_type === 'application/json' ? JSON.stringify(value) : stringifyValue(value);
+    if (!/^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/.test(text)) {
+      throw createToolExecutionError('invalid_cookie_value', 'validation', false, 'Invalid cookie content.');
+    }
+    cookieValues[parameter.name] = text;
     return;
   }
   if (value && typeof value === 'object') {
-    const objectValue = value as Record<string, unknown>;
-    if (explode) {
-      for (const [key, objectItem] of Object.entries(objectValue)) {
-        cookieValues[key] = stringifyValue(objectItem);
-      }
-    } else {
-      cookieValues[parameter.name] = Object.entries(objectValue)
-        .flatMap(([key, objectItem]) => [key, stringifyValue(objectItem)])
-        .join(',');
-    }
-    return;
+    throw createToolExecutionError('unsupported_cookie_style', 'validation', false, 'Compound form-style cookies are not supported.');
   }
-  cookieValues[parameter.name] = stringifyValue(value);
+  cookieValues[parameter.name] = encodeQueryToken(stringifyValue(value));
+}
+
+/** Serialize OpenAPI 3.2 cookie-style parameters as ordered Cookie pairs. */
+export function serializeCookieParam(
+  parameter: ToolParameterMetadata,
+  value: unknown
+): Array<[string, string]> {
+  requireFlatValue(value);
+  if (parameter.style !== 'cookie' || parameter.explode === false) {
+    throw createToolExecutionError('unsupported_cookie_style', 'validation', false, 'Unsupported cookie serialization.');
+  }
+  const pair = (name: string, item: unknown): [string, string] => {
+    const text = stringifyValue(item);
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name) || !/^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/.test(text)) {
+      throw createToolExecutionError('invalid_cookie_value', 'validation', false, 'Cookie name or value contains characters prohibited in a Cookie header.');
+    }
+    return [name, text];
+  };
+  if (Array.isArray(value)) return value.map((item) => pair(parameter.name, item));
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>).map(([name, item]) => pair(name, item));
+  }
+  return [pair(parameter.name, value)];
 }
