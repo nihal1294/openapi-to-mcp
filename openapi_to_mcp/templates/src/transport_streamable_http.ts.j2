@@ -1,9 +1,11 @@
-import { getCatalog } from './custom/catalog.js';
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from '@modelcontextprotocol/node';
 import { createMcpHandler, isInitializeRequest, isJsonContentType, isLegacyRequest } from '@modelcontextprotocol/server';
 import { OpenApiMcpServer } from './server.js';
+import { getCatalog } from './custom/catalog.js';
+import { bindCatalogChanges } from './runtime/catalog.js';
+import { createSubscriptionPublisher, type SubscriptionNotifier } from './runtime/subscriptions.js';
 import { ToolExecutor } from './runtime/executor.js';
 import * as console from 'console';
 import { TOOL_IDENTITY_HEADER } from './runtime/config.js';
@@ -24,9 +26,7 @@ import {
   withRequestCallerContext,
 } from './runtime/request_context.js';
 
-{% if telemetry == 'opentelemetry' %}OpenApiMcpServer.registerProcessShutdown();
-
-{% endif %}const HOST = process.env.MCP_HTTP_HOST || '{{ host }}';
+const HOST = process.env.MCP_HTTP_HOST || '{{ host }}';
 const PORT = Number.parseInt(process.env.MCP_HTTP_PORT || '{{ port }}', 10);
 const ENDPOINT = process.env.MCP_HTTP_ENDPOINT || '{{ mcp_endpoint }}';
 const ALLOWED_ORIGINS = (process.env.MCP_ALLOWED_ORIGINS || 'http://localhost')
@@ -50,10 +50,19 @@ const readiness = createReadiness();
 // short-lived protocol servers; legacy sessions retain their own executors.
 const modernExecutor = new ToolExecutor();
 const modernCatalog = getCatalog();
+let modernNotifier: SubscriptionNotifier | undefined;
 const modernHandler = createMcpHandler(
-  () => new OpenApiMcpServer(modernExecutor, modernCatalog).server,
+  () => new OpenApiMcpServer(modernExecutor, { catalog: modernCatalog, notifier: modernNotifier }).server,
   { legacy: 'reject', maxRequestBodySize: 1024 * 1024 }
 );
+modernNotifier = modernHandler.notify;
+const modernSubscriptionConfig = modernCatalog.authorize && !modernCatalog.subscriptions?.resourceSubscriptionsAuthorized
+  ? { ...modernCatalog.subscriptions, resourceSubscriptions: false }
+  : modernCatalog.subscriptions;
+const modernCatalogPublisher = createSubscriptionPublisher(modernSubscriptionConfig, {
+  notifier: modernNotifier,
+});
+const unsubscribeModernCatalogChanges = bindCatalogChanges(modernCatalog, modernCatalogPublisher);
 const handleModern = toNodeHandler(modernHandler, { maxRequestBodySize: 1024 * 1024 });
 
 app.disable('x-powered-by');
@@ -225,6 +234,13 @@ async function start(): Promise<void> {
   const listener = app.listen(PORT, HOST, () => {
     readiness.markReady();
     console.error(`Streamable HTTP MCP server listening on http://${HOST}:${PORT}${ENDPOINT}`);
+  });
+  OpenApiMcpServer.registerProcessShutdown(async () => {
+    readiness.markNotReady();
+    listener.close();
+    unsubscribeModernCatalogChanges();
+    modernCatalogPublisher.dispose();
+    await modernHandler.close();
   });
   listener.on('close', () => {
     readiness.markNotReady();

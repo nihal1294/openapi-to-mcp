@@ -8,7 +8,7 @@ import { defaultResource, resourceFromAttributes } from '@opentelemetry/resource
 import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { AlwaysOnSampler, BatchSpanProcessor } from '@opentelemetry/sdk-trace';
-import type { CallToolResult } from '@modelcontextprotocol/server';
+import type { CallToolResult, InputRequiredResult } from '@modelcontextprotocol/server';
 
 let sdk: NodeSDK | undefined;
 let shutdownPromise: Promise<void> | undefined;
@@ -109,7 +109,7 @@ function inSpan<T>(name: string, attributes: Record<string, string>, body: (span
     return started ?? fallback();
   }
 }
-export async function traceTool(name: string, generated: boolean, operation: () => Promise<CallToolResult>): Promise<CallToolResult> {
+export async function traceTool<T extends CallToolResult | InputRequiredResult>(name: string, generated: boolean, operation: () => Promise<T>): Promise<T> {
   if (!sdk) return operation();
   const attributes = { 'tool.name': name, transport: '{{ transport }}' };
   const start = Date.now();
@@ -119,9 +119,9 @@ export async function traceTool(name: string, generated: boolean, operation: () 
     try {
       const result = await operation();
       safely(() => {
-        if (result.isError) {
+        if ('isError' in result && result.isError) {
           outcome = 'error';
-          const meta = result._meta?.error as { code?: unknown } | undefined;
+          const meta = (result as CallToolResult)._meta?.error as { code?: unknown } | undefined;
           code = generated && typeof meta?.code === 'string' && errorCodes.has(meta.code) ? meta.code : 'unknown';
         }
       });

@@ -1,0 +1,147 @@
+import type { Server, ServerCapabilities, ServerNotifier } from '@modelcontextprotocol/server';
+
+/**
+ * Explicitly enabled change-notification channels for a generated server.
+ *
+ * The 2026-07-28 SDK owns subscriptions/listen, acknowledgement, filtering,
+ * subscription IDs, and disconnect cleanup. This module only adapts an
+ * application-owned publisher to the SDK. An omitted flag means that the
+ * corresponding capability is not advertised and no notification is sent.
+ */
+export interface SubscriptionConfig {
+  toolsListChanged?: boolean;
+  promptsListChanged?: boolean;
+  resourcesListChanged?: boolean;
+  resourceSubscriptions?: boolean;
+  /** The application has independently proven every subscribed URI is public. */
+  resourceSubscriptionsAuthorized?: boolean;
+}
+
+export type SubscriptionChange =
+  | { kind: 'tools' }
+  | { kind: 'prompts' }
+  | { kind: 'resources' }
+  | { kind: 'resource'; uri: string };
+
+export interface SubscriptionServer {
+  sendToolListChanged(): Promise<void>;
+  sendPromptListChanged(): Promise<void>;
+  sendResourceListChanged(): Promise<void>;
+  sendResourceUpdated(params: { uri: string }): Promise<void>;
+}
+
+export interface SubscriptionPublisher {
+  readonly capabilities: ServerCapabilities;
+  notifyToolsChanged(): Promise<void>;
+  notifyPromptsChanged(): Promise<void>;
+  notifyResourcesChanged(): Promise<void>;
+  notifyResourceUpdated(uri: string): Promise<void>;
+  dispose(): void;
+}
+
+export type SubscriptionNotifier = Pick<
+  ServerNotifier,
+  'toolsChanged' | 'promptsChanged' | 'resourcesChanged' | 'resourceUpdated'
+>;
+
+type SubscriptionServerLike = SubscriptionServer | Pick<
+  Server,
+  'sendToolListChanged' | 'sendPromptListChanged' | 'sendResourceListChanged' | 'sendResourceUpdated'
+>;
+
+export function subscriptionCapabilities(
+  config: SubscriptionConfig = {}
+): ServerCapabilities {
+  const capabilities: ServerCapabilities = {};
+  if (config.toolsListChanged) {
+    capabilities.tools = { listChanged: true };
+  }
+  if (config.promptsListChanged) {
+    capabilities.prompts = { listChanged: true };
+  }
+  if (config.resourcesListChanged || config.resourceSubscriptions) {
+    capabilities.resources = {
+      ...(config.resourcesListChanged ? { listChanged: true } : {}),
+      ...(config.resourceSubscriptions ? { subscribe: true } : {}),
+    };
+  }
+  return capabilities;
+}
+
+/**
+ * Create a publisher for an explicitly configured generated server.
+ *
+ * `notifier` is the transport-owned publisher returned by createMcpHandler and
+ * is required for modern stateless HTTP. `server` is the connected low-level
+ * SDK server used by stdio and stateful legacy HTTP. When both are present the
+ * notifier wins, preventing a per-request HTTP server from attempting to emit
+ * on a disconnected instance.
+ */
+export function createSubscriptionPublisher(
+  config: SubscriptionConfig = {},
+  options: {
+    server?: SubscriptionServerLike;
+    notifier?: SubscriptionNotifier;
+    legacyResourceAllowed?: (uri: string) => boolean;
+  } = {}
+): SubscriptionPublisher {
+  const capabilities = subscriptionCapabilities(config);
+  let disposed = false;
+
+  async function publish(
+    enabled: boolean | undefined,
+    modern: (() => void) | undefined,
+    legacy: (() => Promise<void>) | undefined,
+    channel: string
+  ): Promise<void> {
+    if (!enabled || disposed) {
+      return;
+    }
+    if (modern) {
+      modern();
+      return;
+    }
+    if (legacy) {
+      await legacy();
+      return;
+    }
+    throw new Error(
+      `Subscription channel '${channel}' is enabled but no publisher is attached.`
+    );
+  }
+
+  return {
+    capabilities,
+    notifyToolsChanged: () => publish(
+      config.toolsListChanged,
+      options.notifier ? () => options.notifier!.toolsChanged() : undefined,
+      options.server ? () => options.server!.sendToolListChanged() : undefined,
+      'toolsListChanged'
+    ),
+    notifyPromptsChanged: () => publish(
+      config.promptsListChanged,
+      options.notifier ? () => options.notifier!.promptsChanged() : undefined,
+      options.server ? () => options.server!.sendPromptListChanged() : undefined,
+      'promptsListChanged'
+    ),
+    notifyResourcesChanged: () => publish(
+      config.resourcesListChanged,
+      options.notifier ? () => options.notifier!.resourcesChanged() : undefined,
+      options.server ? () => options.server!.sendResourceListChanged() : undefined,
+      'resourcesListChanged'
+    ),
+    notifyResourceUpdated: (uri: string) => publish(
+      config.resourceSubscriptions,
+      options.notifier ? () => options.notifier!.resourceUpdated(uri) : undefined,
+      options.server
+        ? () => options.legacyResourceAllowed && !options.legacyResourceAllowed(uri)
+          ? Promise.resolve()
+          : options.server!.sendResourceUpdated({ uri })
+        : undefined,
+      'resourceSubscriptions'
+    ),
+    dispose: () => {
+      disposed = true;
+    },
+  };
+}

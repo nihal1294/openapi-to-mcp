@@ -1,0 +1,138 @@
+import { createHash } from 'node:crypto';
+import {
+  CLIENT_CAPABILITIES_META_KEY, LOG_LEVEL_META_KEY, PROTOCOL_VERSION_META_KEY,
+  fromJsonSchema, inputRequired,
+  type ClientCapabilities, type ElicitRequestFormParams, type ElicitRequestURLParams,
+  type ElicitResult, type InputRequest, type InputRequiredResult, type LoggingLevel,
+  type ServerContext,
+} from '@modelcontextprotocol/server';
+import type { InteractionStateProvider } from './interaction_state.js';
+
+export interface InteractionOptions {
+  toolName: string;
+  args: Record<string, unknown>;
+  legacyCapabilities?: ClientCapabilities;
+  legacyLogLevel?: LoggingLevel;
+  store?: InteractionStateProvider;
+  trustedIdentity?: (ctx: ServerContext) => string;
+}
+
+export interface InteractionContext {
+  signal: AbortSignal;
+  resume?: { state: unknown; responses: Record<string, unknown> };
+  progress: (value: number, total?: number, message?: string) => Promise<void>;
+  log: (level: LoggingLevel, data: unknown, logger?: string) => Promise<void>;
+  elicitLegacy: (params: ElicitRequestFormParams | ElicitRequestURLParams) => Promise<ElicitResult>;
+  inputRequired: (requests: Record<string, InputRequest>, state: unknown) => Promise<InputRequiredResult>;
+}
+
+const LEVELS: LoggingLevel[] = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
+
+function supports(capabilities: ClientCapabilities | undefined, mode: 'form' | 'url'): boolean {
+  const elicitation = capabilities?.elicitation;
+  return elicitation !== undefined && (elicitation[mode] !== undefined ||
+    (mode === 'form' && Object.keys(elicitation).length === 0));
+}
+
+/** Request-scoped interaction methods. A continuation store is opt-in. */
+export async function createInteractionContext(
+  ctx: ServerContext, options: InteractionOptions
+): Promise<{ context: InteractionContext; close: () => Promise<void> }> {
+  const req = ctx.mcpReq;
+  const envelope = req.envelope as Record<string, unknown> | undefined;
+  const modern = envelope?.[PROTOCOL_VERSION_META_KEY] === '2026-07-28';
+  const capabilities = modern
+    ? envelope?.[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined
+    : options.legacyCapabilities;
+  const token = req._meta?.progressToken;
+  const args = createHash('sha256').update(JSON.stringify(options.args, (_key, value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0));
+  })).digest('hex');
+  let open = true;
+  let last = -Infinity;
+  let count = 0;
+  let issued = false;
+  let queue = Promise.resolve();
+  const active = () => { if (!open) throw new Error('Interaction has finished'); req.signal.throwIfAborted(); };
+  const identity = () => {
+    const value = options.trustedIdentity?.(ctx);
+    if (!options.store || !value || !value.trim()) throw new Error('Trusted identity and interaction store required');
+    return value;
+  };
+  const stateToken = req.requestState();
+  const responses = req.inputResponses;
+  let resume: InteractionContext['resume'];
+  if (stateToken !== undefined || responses !== undefined || req.droppedInputResponseKeys?.length) {
+    active();
+    if (!modern || typeof stateToken !== 'string' || !responses || req.droppedInputResponseKeys?.length) {
+      throw new Error('Invalid interaction response');
+    }
+    const who = identity();
+    const state = await options.store!.consume(stateToken, options.toolName, who, args, Object.keys(responses));
+    active();
+    resume = { state, responses };
+  }
+  const context: InteractionContext = {
+    signal: req.signal,
+    resume,
+    async progress(value, total, message) {
+      active();
+      if (token === undefined) return;
+      if ((typeof token !== 'string' && !Number.isSafeInteger(token)) || !Number.isFinite(value) || value < 0 ||
+          value <= last || (total !== undefined && (!Number.isFinite(total) || total <= 0 || value > total)) ||
+          (message !== undefined && message.length > 1024) || count >= 100) throw new Error('Invalid progress');
+      last = value; count += 1;
+      queue = queue.then(async () => {
+        active();
+        await req.notify({ method: 'notifications/progress', params: { progressToken: token, progress: value, total, message } });
+      });
+      await queue;
+    },
+    async log(level, data, logger) {
+      active();
+      if (modern && envelope?.[LOG_LEVEL_META_KEY] !== undefined) {
+        queue = queue.then(async () => { active(); await req.log(level, data, logger); });
+        await queue;
+      } else if (!modern && options.legacyLogLevel !== undefined &&
+                 LEVELS.indexOf(options.legacyLogLevel) >= 0 &&
+                 LEVELS.indexOf(level) >= LEVELS.indexOf(options.legacyLogLevel)) {
+        queue = queue.then(async () => {
+          active();
+          await req.notify({ method: 'notifications/message', params: { level, data, logger } });
+        });
+        await queue;
+      }
+    },
+    async elicitLegacy(params) {
+      active();
+      if (modern || !supports(capabilities, params.mode === 'url' ? 'url' : 'form')) throw new Error('Elicitation unavailable');
+      const bareForm = params.mode !== 'url' && Object.keys(capabilities?.elicitation ?? {}).length === 0;
+      const result = bareForm
+        ? await req.send({ method: 'elicitation/create', params: { ...params, mode: 'form' } }, { signal: req.signal })
+        : await req.elicitInput(params, { signal: req.signal });
+      if (bareForm && result.action === 'accept' && result.content) {
+        const validation = await fromJsonSchema(params.requestedSchema)['~standard'].validate(result.content);
+        if (validation.issues) throw new Error('Elicitation response does not match requested schema');
+      }
+      active();
+      return result;
+    },
+    async inputRequired(requests, state) {
+      active();
+      const keys = Object.keys(requests);
+      if (!modern || issued || keys.length === 0 || keys.length > 16) throw new Error('Input requests unavailable');
+      for (const request of Object.values(requests)) {
+        if (request.method !== 'elicitation/create') throw new Error('Only elicitation is supported');
+        const mode = request.params?.mode === 'url' ? 'url' : 'form';
+        if (!supports(capabilities, mode)) throw new Error('Elicitation unavailable');
+      }
+      const who = identity();
+      issued = true;
+      const stateToken = await options.store!.issue(options.toolName, who, args, state, keys);
+      active();
+      return inputRequired({ inputRequests: requests, requestState: stateToken });
+    },
+  };
+  return { context, close: async () => { open = false; await queue.catch(() => {}); } };
+}

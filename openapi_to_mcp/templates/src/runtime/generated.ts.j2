@@ -1,4 +1,5 @@
-import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
+import type { InteractionContext, InteractionOptions } from './interaction.js';
+import type { CallToolResult, InputRequiredResult, Tool } from '@modelcontextprotocol/server';
 import type { FormMetadata } from './form_media.js';
 
 export type ParameterLocation = 'path' | 'query' | 'querystring' | 'header' | 'cookie';
@@ -41,7 +42,8 @@ export interface ToolExecutionMetadata {
 
 export interface CustomToolDefinition {
   tool: Tool;
-  handler: (args: Record<string, unknown>, context: { signal: AbortSignal }) => Promise<CallToolResult>;
+  interactions?: Pick<InteractionOptions, 'store' | 'trustedIdentity'>;
+  handler: (args: Record<string, unknown>, context: InteractionContext) => Promise<CallToolResult | InputRequiredResult>;
 }
 
 export interface ToolRuntimeMetadata {

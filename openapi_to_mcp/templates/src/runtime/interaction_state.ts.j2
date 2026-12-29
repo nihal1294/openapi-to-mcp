@@ -1,0 +1,56 @@
+import { randomUUID } from 'node:crypto';
+
+interface Entry {
+  tool: string;
+  identity: string;
+  argsDigest: string;
+  expires: number;
+  state: unknown;
+  keys: string[];
+}
+
+/** Atomic, expiring, caller-bound continuation provider contract. */
+export interface InteractionStateProvider {
+  issue(tool: string, identity: string, argsDigest: string, state: unknown, keys: string[]): string | Promise<string>;
+  consume(token: string, tool: string, identity: string, argsDigest: string, keys: string[]): unknown | Promise<unknown>;
+}
+
+/** Explicitly configured, process-local, single-use continuation storage. */
+export class InteractionStore implements InteractionStateProvider {
+  private readonly entries = new Map<string, Entry>();
+
+  constructor(private readonly ttlMs = 300_000, private readonly maxEntries = 1000) {
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > 600_000 ||
+        !Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > 10_000) {
+      throw new RangeError('Invalid interaction store limits');
+    }
+  }
+
+  issue(tool: string, identity: string, argsDigest: string, state: unknown, keys: string[]): string {
+    this.prune();
+    if (this.entries.size >= this.maxEntries) throw new Error('Interaction store is full');
+    const encoded = JSON.stringify(state);
+    if (encoded === undefined || Buffer.byteLength(encoded, 'utf8') > 16_384) {
+      throw new Error('Interaction state must be JSON and at most 16 KiB');
+    }
+    const token = randomUUID();
+    this.entries.set(token, { tool, identity, argsDigest, state: JSON.parse(encoded), keys: [...keys], expires: Date.now() + this.ttlMs });
+    return token;
+  }
+
+  consume(token: string, tool: string, identity: string, argsDigest: string, keys: string[]): unknown {
+    this.prune();
+    const entry = this.entries.get(token);
+    if (!entry || entry.tool !== tool || entry.identity !== identity || entry.argsDigest !== argsDigest ||
+        entry.keys.length !== keys.length || entry.keys.some((key) => !keys.includes(key))) {
+      throw new Error('Invalid or expired interaction state');
+    }
+    this.entries.delete(token);
+    return entry.state;
+  }
+
+  private prune(): void {
+    const now = Date.now();
+    for (const [token, entry] of this.entries) if (entry.expires <= now) this.entries.delete(token);
+  }
+}

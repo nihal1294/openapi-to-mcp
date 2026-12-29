@@ -1,4 +1,5 @@
-import { UriTemplate } from '@modelcontextprotocol/server';
+import { getRequestCallerContext } from './request_context.js';
+import { ProtocolError, ProtocolErrorCode, ResourceNotFoundError, type Server, UriTemplate } from '@modelcontextprotocol/server';
 import type { Catalog, CatalogPrompt, CatalogResource, CatalogTemplate } from './catalog.js';
 import type { CustomToolDefinition } from './generated.js';
 
@@ -44,4 +45,52 @@ export function catalogEntries(catalog: Catalog): {
   unique(prompts.map((x) => x.prompt.name), 'prompt');
   for (const item of prompts) unique((item.prompt.arguments ?? []).map((arg) => arg.name), 'prompt argument');
   return { resources, templates, prompts };
+}
+
+export interface CatalogRegistrationOptions {
+  legacyResourceSubscriptions?: Set<string>;
+  maxLegacyResourceSubscriptions?: number;
+}
+
+/** Each legacy connection owns its subscriptions. Modern filters are managed by the SDK. */
+export function registerLegacyResourceSubscriptions(
+  server: Server, catalog: Catalog, options: CatalogRegistrationOptions
+): void {
+  const subscribed = options.legacyResourceSubscriptions;
+  if (!subscribed || !catalog.subscriptions?.resourceSubscriptions ||
+      (catalog.authorize && !catalog.subscriptions.resourceSubscriptionsAuthorized)) return;
+  const limit = options.maxLegacyResourceSubscriptions ?? 64;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1024) {
+    throw new Error('maxLegacyResourceSubscriptions must be between 1 and 1024.');
+  }
+  server.setRequestHandler('resources/subscribe', async (request, ctx) => {
+    const uri = request.params.uri;
+    if (uri.length > MAX_STRING) throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Resource URI is too long.');
+    const { resources, templates } = catalogEntries(catalog);
+    const caller = getRequestCallerContext();
+    let permitted = false;
+    if (resources.some(item => item.resource.uri === uri)) {
+      permitted = !catalog.authorize || await catalog.authorize('resource', uri, caller);
+    } else {
+      for (const item of templates) {
+        const variables = item.uri.match(uri);
+        if (!variables) continue;
+        permitted = !catalog.authorize || await catalog.authorize(
+          'template', item.template.uriTemplate, caller, { uri, variables }
+        );
+        break;
+      }
+    }
+    if (!permitted) throw new ResourceNotFoundError(uri);
+    ctx.mcpReq.signal.throwIfAborted();
+    if (!subscribed.has(uri) && subscribed.size >= limit) {
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Too many resource subscriptions for this connection.');
+    }
+    subscribed.add(uri);
+    return {};
+  });
+  server.setRequestHandler('resources/unsubscribe', async (request) => {
+    subscribed.delete(request.params.uri);
+    return {};
+  });
 }

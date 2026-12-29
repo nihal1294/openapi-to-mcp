@@ -37,7 +37,8 @@ export function getCustomTools(): CustomToolDefinition[] {
 Each custom tool provides:
 
 - `tool`: the MCP tool definition exposed to clients
-- `handler`: a function that returns a `CallToolResult`
+- `handler` returns a tool result or requests more input through the [interaction context](interactions.md).
+- `interactions` may supply a trusted caller binding and a one-use continuation store.
 
 ## Example
 

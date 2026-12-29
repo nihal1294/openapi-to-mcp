@@ -35,7 +35,7 @@ A `snapshot()` may also return `tools`, an array of `CustomToolDefinition` value
 
 The server reads the current snapshot for every tools list and call. Existing tool access policy applies to dynamic tools; `authorize('tool', name, caller)` can impose an additional application-owned restriction. A paginated tools cursor is invalidated when the revision changes. Before invoking a dynamic handler, the server checks authorization and confirms that the revision is still current. A change after the handler starts is the handler's responsibility; use the supplied abort signal and application-side concurrency controls for longer work. Reusing a revision for changed definitions defeats these checks.
 
-Snapshots do not emit list-change notifications. If a snapshot can add prompt or template completion providers after startup, set `completionEnabled: true` so completion is advertised and registered from the start.
+Use the configured catalog change source and `toolsListChanged` subscription option to notify clients when the dynamic list changes. The snapshot itself does not emit notifications. If a snapshot can add prompt or template completion providers after startup, set `completionEnabled: true` so completion is advertised and registered from the start.
 
 ## Client cache hints
 
@@ -45,7 +45,7 @@ on the catalog. The default is private with zero lifetime. Use a nonzero
 lifetime only when the application can guarantee that the representation
 remains valid for that time. Resource contents require private hints.
 
-Authorization callbacks, snapshots, caller filtering and
+Authorization callbacks, snapshots, change sources, caller filtering and
 trusted pagination scopes force private, zero-lifetime hints. Explicitly
 paginated lists also stay private and uncached. This is independent of the
 upstream HTTP response cache. Legacy clients do not receive these hints.

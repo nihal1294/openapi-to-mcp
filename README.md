@@ -74,6 +74,7 @@ Public product documentation lives on GitHub Pages:
 - MCP-surface comparison with `diff`
 - repeatable generation policy with `mcpgen.yaml`
 - preserved custom tools and optional [catalogs](docs/guides/catalog.md) for resources, prompts and completions
+- [interactive handlers](docs/guides/interactions.md) and [subscriptions](docs/guides/subscriptions.md)
 - richer generated tool descriptions and input examples from spec metadata
 - optional grouped tool names with first-tag prefixes
 - optional request-scoped tool allowlists for streamable-http callers

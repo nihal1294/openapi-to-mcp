@@ -1,16 +1,20 @@
 import {
   type CallToolResult,
+  type InputRequiredResult,
+  type LoggingLevel,
+  isInputRequiredResult,
   ProtocolError,
   ProtocolErrorCode,
   Server,
 } from '@modelcontextprotocol/server';
 import * as console from 'console';
 
-import { getCatalog } from './custom/catalog.js';
-import { getCustomTools } from './custom/tools.js';
-import { catalogCapabilities, createCatalogPaginator, dynamicCatalogTools, registerCatalog, type Catalog } from './runtime/catalog.js';
 import { catalogHints } from './runtime/catalog_hints.js';
-import { getRequestCallerContext } from './runtime/request_context.js';
+import { getCatalog } from './custom/catalog.js';
+import { createInteractionContext } from './runtime/interaction.js';
+import { bindCatalogChanges, catalogCapabilities, createCatalogPaginator, dynamicCatalogTools, registerCatalog, type Catalog } from './runtime/catalog.js';
+import { createSubscriptionPublisher, type SubscriptionNotifier, type SubscriptionPublisher } from './runtime/subscriptions.js';
+import { getCustomTools } from './custom/tools.js';
 import {
   type CustomToolDefinition,
   toolRuntimeMap,
@@ -21,6 +25,7 @@ import { ToolExecutor } from './runtime/executor.js';
 {% if telemetry == 'opentelemetry' %}import { shutdownTelemetry, traceTool } from './runtime/telemetry.js';
 {% endif %}
 import { createRequestId, logEvent } from './runtime/observability.js';
+import { getRequestCallerContext } from './runtime/request_context.js';
 import {
   assertToolAllowed,
   currentCallerIdentity,
@@ -89,43 +94,73 @@ function mergeTools(customToolMap: Map<string, CustomToolDefinition>) {
 export class OpenApiMcpServer {
   private static readonly activeInstances = new Set<OpenApiMcpServer>();
   private static shutdownHooksRegistered = false;
+  private static closeTransport?: () => Promise<void>;
 
   public server: Server;
+  private legacyLogLevel?: LoggingLevel;
   private readonly customToolMap = buildCustomToolMap();
   private readonly executor: ToolExecutor;
   private readonly allTools = mergeTools(this.customToolMap);
+  private readonly subscriptionPublisher: SubscriptionPublisher;
+  private readonly unsubscribeCatalogChanges: () => void;
+  private readonly legacyResourceSubscriptions = new Set<string>();
+  private subscriptionsCleanedUp = false;
 
-  constructor(executor = new ToolExecutor(), catalog = getCatalog()) {
+  constructor(executor = new ToolExecutor(), options: { notifier?: SubscriptionNotifier; catalog?: Catalog } = {}) {
     this.executor = executor;
+    const catalog = options.catalog ?? getCatalog();
     this.server = new Server(
       { name: '{{ server_name }}', version: '{{ server_version }}' },
-      { cacheHints: catalogHints(catalog), capabilities: { tools: {}, ...catalogCapabilities(catalog) } }
+      { cacheHints: catalogHints(catalog), capabilities: { tools: {}, ...catalogCapabilities(catalog),
+        ...(process.env.MCP_PROTOCOL_LOGGING === 'true' ? { logging: {} } : {}) }, inputRequired: { legacyShim: false } }
     );
+    const subscriptionConfig = catalog.authorize && !catalog.subscriptions?.resourceSubscriptionsAuthorized
+      ? { ...catalog.subscriptions, resourceSubscriptions: false }
+      : catalog.subscriptions;
+    this.subscriptionPublisher = createSubscriptionPublisher(subscriptionConfig, {
+      server: this.server,
+      notifier: options.notifier,
+      legacyResourceAllowed: (uri) => this.legacyResourceSubscriptions.has(uri),
+    });
+    this.unsubscribeCatalogChanges = options.notifier
+      ? () => {}
+      : bindCatalogChanges(catalog, this.subscriptionPublisher);
     OpenApiMcpServer.activeInstances.add(this);
     this.setupRequestHandlers(catalog);
-    registerCatalog(this.server, catalog);
+    registerCatalog(this.server, catalog, {
+      legacyResourceSubscriptions: this.legacyResourceSubscriptions,
+      maxLegacyResourceSubscriptions: 64,
+    });
     OpenApiMcpServer.setupGracefulShutdown();
     this.server.onerror = (error) => console.error('[MCP Server Error]', error);
-    this.server.onclose = () => OpenApiMcpServer.activeInstances.delete(this);
+    this.server.onclose = () => {
+      this.cleanupSubscriptions();
+      OpenApiMcpServer.activeInstances.delete(this);
+    };
   }
 
   public async close(): Promise<void> {
     try {
       await this.server.close();
     } finally {
+      this.cleanupSubscriptions();
       OpenApiMcpServer.activeInstances.delete(this);
     }
   }
 
+  private cleanupSubscriptions(): void {
+    if (this.subscriptionsCleanedUp) return;
+    this.subscriptionsCleanedUp = true;
+    this.unsubscribeCatalogChanges();
+    this.subscriptionPublisher.dispose();
+    this.legacyResourceSubscriptions.clear();
+  }
+
   private static async shutdownAll(signal: string): Promise<void> {
     const instances = [...OpenApiMcpServer.activeInstances];
-    if (instances.length === 0) {
-{% if telemetry == 'opentelemetry' %}      await shutdownTelemetry();
-{% endif %}      process.exit(0);
-      return;
-    }
-
-    const results = await Promise.allSettled(instances.map((instance) => instance.close()));
+    const pending = instances.map(instance => instance.close());
+    if (OpenApiMcpServer.closeTransport) pending.push(OpenApiMcpServer.closeTransport());
+    const results = await Promise.allSettled(pending);
 {% if telemetry == 'opentelemetry' %}    await shutdownTelemetry();
 {% endif %}    const failures = results.filter((result) => result.status === 'rejected');
     if (failures.length > 0) {
@@ -136,11 +171,12 @@ export class OpenApiMcpServer {
     process.exit(0);
   }
 
-{% if telemetry == 'opentelemetry' %}  public static registerProcessShutdown(): void {
+  public static registerProcessShutdown(close: () => Promise<void>): void {
+    OpenApiMcpServer.closeTransport = close;
     OpenApiMcpServer.setupGracefulShutdown();
   }
 
-{% endif %}  private static setupGracefulShutdown(): void {
+  private static setupGracefulShutdown(): void {
     if (OpenApiMcpServer.shutdownHooksRegistered) {
       return;
     }
@@ -168,6 +204,12 @@ export class OpenApiMcpServer {
   }
 
   private setupRequestHandlers(catalog: Catalog): void {
+    if (process.env.MCP_PROTOCOL_LOGGING === 'true') {
+      this.server.setRequestHandler('logging/setLevel', async (request) => {
+        this.legacyLogLevel = request.params.level;
+        return {};
+      });
+    }
     const paginate = createCatalogPaginator(catalog);
     this.server.setRequestHandler('tools/list', async (request) => {
       const snapshot = this.dynamicTools(catalog);
@@ -184,7 +226,7 @@ export class OpenApiMcpServer {
     });
     this.server.setRequestHandler(
       'tools/call',
-      async (request, ctx): Promise<CallToolResult> => {
+      async (request, ctx): Promise<CallToolResult | InputRequiredResult> => {
         const toolName = request.params.name;
         const args = (request.params.arguments || {}) as Record<string, unknown>;
         const snapshot = this.dynamicTools(catalog);
@@ -203,20 +245,30 @@ export class OpenApiMcpServer {
         try {
           assertToolAllowed(toolName);
           ctx.mcpReq.signal.throwIfAborted();
-          if (dynamicTool) {
-            if (!await this.dynamicToolAllowed(catalog, toolName)) {
-              throw new ProtocolError(ProtocolErrorCode.MethodNotFound, `Tool '${toolName}' not found.`);
+          if (customTool) {
+            const interaction = await createInteractionContext(ctx, {
+              ...customTool.interactions, toolName, args, legacyCapabilities: this.server.getClientCapabilities(),
+              legacyLogLevel: this.legacyLogLevel,
+            });
+            try {
+              if (dynamicTool) {
+                if (!await this.dynamicToolAllowed(catalog, toolName)) {
+                  throw new ProtocolError(ProtocolErrorCode.MethodNotFound, `Tool '${toolName}' not found.`);
+                }
+                const current = this.dynamicTools(catalog);
+                if (current.revision !== snapshot.revision || !current.tools.some(item => item.tool.name === toolName)) {
+                  throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Dynamic tools changed; retry the request.');
+                }
+                assertToolAllowed(toolName);
+                ctx.mcpReq.signal.throwIfAborted();
+              }
+              const result = await customTool.handler(args, interaction.context);
+              return isInputRequiredResult(result) ? result : this.server.projectCallToolResult(result, outputSchema);
+            } finally {
+              await interaction.close();
             }
-            const current = this.dynamicTools(catalog);
-            if (current.revision !== snapshot.revision || !current.tools.some(item => item.tool.name === toolName)) {
-              throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Dynamic tools changed; retry the request.');
-            }
-            assertToolAllowed(toolName);
-            ctx.mcpReq.signal.throwIfAborted();
           }
-          const result = customTool
-            ? await customTool.handler(args, { signal: ctx.mcpReq.signal })
-            : await this.executor.execute(toolName, tool!, args, ctx.mcpReq.signal);
+          const result = await this.executor.execute(toolName, tool!, args, ctx.mcpReq.signal);
           return this.server.projectCallToolResult(result, outputSchema);
         } catch (error) {
           if (!(error instanceof ToolExecutionError)) {

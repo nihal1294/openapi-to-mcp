@@ -23,6 +23,8 @@ _RUNTIME_FILES = (
     "form_media",
     "generated",
     "http_transport",
+    "interaction",
+    "interaction_state",
     "limiter",
     "observability",
     "performance_preset",
@@ -36,6 +38,7 @@ _RUNTIME_FILES = (
     "response_body",
     "retry",
     "serialization",
+    "subscriptions",
     "tool_access",
     "validation",
 )

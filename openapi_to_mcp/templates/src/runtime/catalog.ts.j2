@@ -5,10 +5,16 @@ import {
 } from '@modelcontextprotocol/server';
 import { getRequestCallerContext, type RequestCallerContext } from './request_context.js';
 import type { CustomToolDefinition } from './generated.js';
-import { catalogEntries } from './catalog_entries.js';
+import { catalogEntries, registerLegacyResourceSubscriptions, type CatalogRegistrationOptions } from './catalog_entries.js';
 import { createCatalogPaginator } from './catalog_pagination.js';
 export { dynamicCatalogTools } from './catalog_entries.js';
 export { createCatalogPaginator } from './catalog_pagination.js';
+import {
+  subscriptionCapabilities,
+  type SubscriptionChange,
+  type SubscriptionConfig,
+  type SubscriptionPublisher,
+} from './subscriptions.js';
 
 type ResourceTemplate = ListResourceTemplatesResult['resourceTemplates'][number];
 
@@ -17,6 +23,9 @@ export type CatalogSnapshot = Pick<Catalog, 'resources' | 'templates' | 'prompts
   /** Revision must change whenever dynamic tools, their handlers or visibility change. */
   tools?: CustomToolDefinition[];
   toolsRevision?: string;
+};
+export type CatalogChangeSource = {
+  subscribe(listener: (change: SubscriptionChange) => void): () => void;
 };
 export interface CatalogCallContext { signal: AbortSignal; caller: RequestCallerContext }
 export interface CatalogAuthorizationContext {
@@ -39,8 +48,12 @@ export interface Catalog {
   pageSize?: number;
   /** Trusted application-owned session or principal binding for HTTP pagination. */
   paginationScope?: (caller: RequestCallerContext) => string;
+  /** Explicit application-owned change source; no global catalog store is created. */
+  changes?: CatalogChangeSource;
   /** Read the current catalog view for each list/read request. */
   snapshot?: () => CatalogSnapshot;
+  /** Channels explicitly approved by the application. */
+  subscriptions?: SubscriptionConfig;
 }
 
 const MAX_STRING = 4096;
@@ -54,20 +67,62 @@ function boundedArgs(args: Record<string, string>): void {
   for (const [key, value] of entries) { bounded(key); bounded(value); }
 }
 export function catalogCapabilities(catalog: Catalog): ServerCapabilities {
-  const current = catalog.snapshot?.() ?? catalog;
   const result: ServerCapabilities = {};
-  if (current.resources?.length || current.templates?.length) result.resources = {};
-  if (current.prompts?.length) result.prompts = {};
+  const current = catalog.snapshot?.() ?? catalog;
+  const hasResources = Boolean(current.resources?.length || current.templates?.length);
+  const hasPrompts = Boolean(current.prompts?.length);
+  if (hasResources || catalog.subscriptions?.resourcesListChanged || catalog.subscriptions?.resourceSubscriptions) {
+    result.resources = {
+      ...(catalog.subscriptions?.resourcesListChanged ? { listChanged: true } : {}),
+      ...(catalog.subscriptions?.resourceSubscriptions &&
+      (!catalog.authorize || catalog.subscriptions?.resourceSubscriptionsAuthorized)
+        ? { subscribe: true }
+        : {}),
+    };
+  }
+  if (hasPrompts || catalog.subscriptions?.promptsListChanged) {
+    result.prompts = catalog.subscriptions?.promptsListChanged ? { listChanged: true } : {};
+  }
   if (current.templates?.some((item) => item.complete) || current.prompts?.some((item) => item.complete) || catalog.completionEnabled) result.completions = {};
-  return result;
+  return { ...result, ...subscriptionCapabilities({
+    ...catalog.subscriptions,
+    resourcesListChanged: Boolean(catalog.subscriptions?.resourcesListChanged && hasResources),
+    resourceSubscriptions: Boolean(
+      catalog.subscriptions?.resourceSubscriptions && hasResources &&
+      (!catalog.authorize || catalog.subscriptions?.resourceSubscriptionsAuthorized)
+    ),
+    promptsListChanged: Boolean(catalog.subscriptions?.promptsListChanged && hasPrompts),
+  }) };
 }
 
-export function registerCatalog(server: Server, catalog: Catalog): void {
+export function bindCatalogChanges(
+  catalog: Catalog,
+  publisher: SubscriptionPublisher
+): () => void {
+  if (!catalog.changes) return () => {};
+  const publish = (operation: Promise<void>, channel: string): void => {
+    void operation.catch((error: unknown) => {
+      console.error(`Failed to publish ${channel} catalog subscription:`, error);
+    });
+  };
+  return catalog.changes.subscribe((change) => {
+    if (change.kind === 'tools') publish(publisher.notifyToolsChanged(), 'tools');
+    if (change.kind === 'prompts') publish(publisher.notifyPromptsChanged(), 'prompts');
+    if (change.kind === 'resources') publish(publisher.notifyResourcesChanged(), 'resources');
+    if (change.kind === 'resource') publish(publisher.notifyResourceUpdated(change.uri), 'resource');
+  });
+}
+
+export function registerCatalog(
+  server: Server,
+  catalog: Catalog,
+  options: CatalogRegistrationOptions = {}
+): void {
   const allowed = async (kind: CatalogKind, key: string, resource?: CatalogAuthorizationContext) => catalog.authorize ? await catalog.authorize(kind, key, getRequestCallerContext(), resource) : true;
   const page = createCatalogPaginator(catalog);
   const initial = catalogEntries(catalog);
-  const hasResources = Boolean(initial.resources.length || initial.templates.length);
-  const hasPrompts = Boolean(initial.prompts.length);
+  const hasResources = Boolean(initial.resources.length || initial.templates.length || catalog.subscriptions?.resourcesListChanged || catalog.subscriptions?.resourceSubscriptions);
+  const hasPrompts = Boolean(initial.prompts.length || catalog.subscriptions?.promptsListChanged);
   if (hasResources) {
     server.setRequestHandler('resources/list', async (request) => {
       const { resources } = catalogEntries(catalog);
@@ -99,6 +154,7 @@ export function registerCatalog(server: Server, catalog: Catalog): void {
       }
       throw new ResourceNotFoundError(uri);
     });
+    registerLegacyResourceSubscriptions(server, catalog, options);
   }
   if (hasPrompts) {
     server.setRequestHandler('prompts/list', async (request) => {
