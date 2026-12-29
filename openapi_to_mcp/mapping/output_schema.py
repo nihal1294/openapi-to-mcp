@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from openapi_to_mcp.common.exceptions import SchemaError
+from openapi_to_mcp.common.form_media import resolve_local
 from openapi_to_mcp.schema.converter import openapi_schema_to_json_schema
 
 if TYPE_CHECKING:
@@ -13,6 +14,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 _HTTP_STATUS_CODE_LENGTH = 3
+_OUTPUT_DIALECTS_32 = frozenset(
+    {
+        "https://json-schema.org/draft/2020-12/schema",
+        "https://spec.openapis.org/oas/3.2/dialect/2025-09-17",
+        "https://spec.openapis.org/oas/3.2/dialect/2026-02-26",
+    }
+)
 
 # Only keywords whose conversion is understood here can contribute to an
 # advertised output promise. Annotations are not traversed as schemas.
@@ -80,11 +88,7 @@ def extract_output_schema(  # noqa: C901, PLR0911, PLR0912
     resolve_ref: Callable[[str], dict[str, Any]],
 ) -> dict[str, Any] | None:
     """Describe every documented success, or omit an unsafe output promise."""
-    if (
-        "jsonSchemaDialect" in spec
-        or ("openapi" in spec and not str(spec["openapi"]).startswith(("3.0.", "3.1.")))
-        or ("swagger" in spec and spec["swagger"] != "2.0")
-    ):
+    if not _supported_document(spec):
         return None
     responses = operation.get("responses")
     if not isinstance(responses, dict):
@@ -100,6 +104,8 @@ def extract_output_schema(  # noqa: C901, PLR0911, PLR0912
             return None
         response = responses[code]
         if isinstance(response, dict) and isinstance(response.get("$ref"), str):
+            if not response["$ref"].startswith("#/"):
+                return None
             response = resolve_ref(response["$ref"])
         if not isinstance(response, dict):
             return None
@@ -135,6 +141,25 @@ def extract_output_schema(  # noqa: C901, PLR0911, PLR0912
     return {"type": "object", "anyOf": schemas}
 
 
+def _supported_document(spec: dict[str, Any]) -> bool:
+    version = spec.get("openapi")
+    if "swagger" in spec and spec["swagger"] != "2.0":
+        return False
+    if "openapi" in spec and (
+        not isinstance(version, str) or not version.startswith(("3.0.", "3.1.", "3.2."))
+    ):
+        return False
+    if "jsonSchemaDialect" not in spec:
+        return True
+    dialect = spec["jsonSchemaDialect"]
+    return (
+        isinstance(version, str)
+        and version.startswith("3.2.")
+        and isinstance(dialect, str)
+        and dialect in _OUTPUT_DIALECTS_32
+    )
+
+
 def _may_be_success(code: str) -> bool:
     return code.lower() in {"2xx", "default"} or (
         len(code) == _HTTP_STATUS_CODE_LENGTH
@@ -145,7 +170,13 @@ def _may_be_success(code: str) -> bool:
 
 
 def _is_json(media_type: object) -> bool:
-    return isinstance(media_type, str) and "json" in media_type
+    if not isinstance(media_type, str):
+        return False
+    essence = media_type.partition(";")[0].strip().lower()
+    main_type, _, subtype = essence.partition("/")
+    return main_type == "application" and (
+        subtype == "json" or (subtype.endswith("+json") and "*" not in subtype)
+    )
 
 
 def _response_schemas(  # noqa: PLR0911
@@ -162,7 +193,7 @@ def _response_schemas(  # noqa: PLR0911
             media = content[media_type]
             if not _is_json(media_type) or not isinstance(media, dict):
                 return None
-            schema = media.get("schema")
+            schema = _media_schema(media, spec)
             if not isinstance(schema, dict) or not schema:
                 return None
             schemas.append(schema)
@@ -176,6 +207,26 @@ def _response_schemas(  # noqa: PLR0911
         return None
     schema = response.get("schema")
     return [schema] if isinstance(schema, dict) and schema else None
+
+
+def _media_schema(media: dict[str, Any], spec: dict[str, Any]) -> object:
+    if not str(spec.get("openapi", "")).startswith("3.2."):
+        return media.get("schema")
+    if "$ref" in media and ("itemSchema" in media or "schema" in media):
+        return None
+    try:
+        media = resolve_local(spec, media)
+    except ValueError:
+        return None
+    if "itemSchema" in media:
+        return None
+    schema = media.get("schema")
+    if isinstance(schema, dict) and "$schema" in schema:
+        dialect = schema["$schema"]
+        if not isinstance(dialect, str) or dialect not in _OUTPUT_DIALECTS_32:
+            return None
+        schema = {key: value for key, value in schema.items() if key != "$schema"}
+    return schema
 
 
 def _possibly_nullable(

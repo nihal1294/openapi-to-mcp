@@ -107,7 +107,10 @@ bracketed forms such as `tags[]` and `object[key]`. Check affected endpoints
 before regeneration; see the [migration guide](https://nihal1294.github.io/openapi-to-mcp/guides/form-serialization/#migration).
 
 Use `openapi-to-mcp doctor` before generation to identify constructs outside this
-surface. The generated MCP `outputSchema` remains object-shaped.
+surface. OpenAPI 3.2 tools can advertise an object-shaped MCP `outputSchema`
+when all documented successes have compatible JSON object schemas. Distinct
+object outcomes use `anyOf`. Mixed, bodyless and streaming outcomes retain the
+text fallback without an output schema.
 
 ## Development
 

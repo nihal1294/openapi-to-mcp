@@ -48,10 +48,14 @@ class CommonSchemaHandler(SchemaHandler):
         self, openapi_schema: dict[str, Any], json_schema: dict[str, Any]
     ) -> None:
         """Handles the OpenAPI 'nullable' keyword."""
+        # OpenAPI 3.1+ expresses nullability through JSON Schema types.
+        version = self.converter.full_spec.get("openapi")
+        if isinstance(version, str) and version.startswith(("3.1.", "3.2.")):
+            return
         if openapi_schema.get("nullable", False) and "type" in json_schema:
             current_type = json_schema["type"]
             if isinstance(current_type, list):
                 if "null" not in current_type:
-                    json_schema["type"].append("null")
+                    json_schema["type"] = [*current_type, "null"]
             elif current_type != "null":
                 json_schema["type"] = [current_type, "null"]

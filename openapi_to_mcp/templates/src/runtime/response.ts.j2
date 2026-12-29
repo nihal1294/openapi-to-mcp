@@ -1,7 +1,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 
 function isJsonContentType(contentType: unknown): contentType is string {
-  return typeof contentType === 'string' && contentType.includes('json');
+  return typeof contentType === 'string' && contentType.toLowerCase().includes('json');
 }
 
 function isStructuredObject(value: unknown): value is Record<string, unknown> {
