@@ -247,7 +247,7 @@ def test_bounded_response_follows_existing_redirect(basic_project: Path) -> None
     assert capture["results"][0]["structuredContent"] == {"ok": True}
 
 
-@pytest.fixture(scope="module", params=["1.20.0", "1.21.1"])
+@pytest.fixture(scope="module", params=["minimum", "fresh"])
 def interruption_project(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
 ) -> Path:
@@ -273,23 +273,27 @@ def interruption_project(
     assert generated.exit_code == 0, generated.output
     npm = shutil.which("npm")
     assert npm is not None
-    result = subprocess.run(  # noqa: S603
-        [
-            npm,
-            "install",
-            "--ignore-scripts",
-            "--no-audit",
-            "--no-fund",
-            "--no-save",
-            f"axios@{request.param}",
-        ],
-        cwd=output,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    # The fresh case uses the dependencies installed by build_basic_project.
+    if request.param == "minimum":
+        manifest = json.loads((output / "package.json").read_text(encoding="utf-8"))
+        axios_minimum = manifest["dependencies"]["axios"].removeprefix("^")
+        result = subprocess.run(  # noqa: S603
+            [
+                npm,
+                "install",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+                "--no-save",
+                f"axios@{axios_minimum}",
+            ],
+            cwd=output,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
     built = subprocess.run(  # noqa: S603
         [npm, "run", "build"],
         cwd=output,

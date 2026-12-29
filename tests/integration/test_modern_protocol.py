@@ -42,7 +42,7 @@ def generated(request, tmp_path_factory) -> tuple[str, Path]:
             "--ignore-scripts",
             "--no-audit",
             "--no-fund",
-            "@modelcontextprotocol/client@2.4.0",
+            "@modelcontextprotocol/client@2.6.0",
         ],
         cwd=out,
         check=True,

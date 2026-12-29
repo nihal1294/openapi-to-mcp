@@ -61,8 +61,8 @@ def test_generate_streamable_http_end_to_end(runner: CliRunner, tmp_path: Path) 
     generated_source = _read_source(output_dir, "src/runtime/generated.ts")
     serialization = _read_source(output_dir, "src/runtime/serialization.ts")
     assert package_json["engines"] == {"node": ">=22"}
-    assert package_json["dependencies"]["@modelcontextprotocol/server"] == "^2.4.0"
-    assert package_json["dependencies"]["@modelcontextprotocol/node"] == "^2.1.2"
+    assert package_json["dependencies"]["@modelcontextprotocol/server"] == "^2.6.0"
+    assert package_json["dependencies"]["@modelcontextprotocol/node"] == "^2.1.3"
     assert "quiet: true" in index_source
     assert "StreamableHTTPServerTransport" in transport_source
     assert "SSEServerTransport" not in transport_source
@@ -104,7 +104,7 @@ def test_generate_stdio_omits_http_dependencies(
     assert result.exit_code == 0
     package_json = json.loads(_read_source(output_dir, "package.json"))
     assert "express" not in package_json["dependencies"]
-    assert package_json["dependencies"]["@modelcontextprotocol/server"] == "^2.4.0"
+    assert package_json["dependencies"]["@modelcontextprotocol/server"] == "^2.6.0"
     assert "@types/express" not in package_json["devDependencies"]
     assert package_json["engines"] == {"node": ">=22"}
     assert "quiet: true" in _read_source(output_dir, "src/index.ts")
@@ -114,12 +114,12 @@ def test_generate_stdio_omits_http_dependencies(
 @pytest.mark.parametrize(
     ("transport", "minimum_dependencies"),
     [
-        ("stdio", {"@modelcontextprotocol/server": "2.4.0"}),
+        ("stdio", {"@modelcontextprotocol/server": "2.6.0"}),
         (
             "streamable-http",
             {
-                "@modelcontextprotocol/server": "2.4.0",
-                "@modelcontextprotocol/node": "2.1.2",
+                "@modelcontextprotocol/server": "2.6.0",
+                "@modelcontextprotocol/node": "2.1.3",
             },
         ),
     ],

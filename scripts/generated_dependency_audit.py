@@ -38,16 +38,37 @@ def render_manifest(
     return manifest
 
 
+def _minimum_version(name: str, version: object) -> str:
+    match = _STABLE_FLOOR.fullmatch(version) if isinstance(version, str) else None
+    if match is None:
+        raise ValueError(f"Unsupported version range for {name}: {version}")
+    return match.group(1)
+
+
 def minimum_sdk_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
     """Pin declared SDK minimums so fresh resolution cannot hide unsafe floors."""
     minimum = copy.deepcopy(manifest)
     dependencies = minimum.get("dependencies", {})
     for name in _SDK_PACKAGES & dependencies.keys():
-        version = dependencies[name]
-        match = _STABLE_FLOOR.fullmatch(version)
-        if match is None:
-            raise ValueError(f"Unsupported SDK version range for {name}: {version}")
-        dependencies[name] = match.group(1)
+        dependencies[name] = _minimum_version(name, dependencies[name])
+    return minimum
+
+
+def _pin_overrides(overrides: dict[str, Any]) -> None:
+    for name, value in overrides.items():
+        if isinstance(value, dict):
+            _pin_overrides(value)
+        else:
+            overrides[name] = _minimum_version(name, value)
+
+
+def minimum_dependency_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Exercise the lowest declared runtime, development and override versions."""
+    minimum = copy.deepcopy(manifest)
+    for section in ("dependencies", "devDependencies", "optionalDependencies"):
+        for name, version in minimum.get(section, {}).items():
+            minimum[section][name] = _minimum_version(name, version)
+    _pin_overrides(minimum.get("overrides", {}))
     return minimum
 
 
