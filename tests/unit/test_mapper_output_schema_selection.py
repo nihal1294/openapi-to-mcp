@@ -397,10 +397,11 @@ def test_output_applicators_are_preserved_or_safely_omitted(
     from openapi_to_mcp.schema.converter import openapi_schema_to_json_schema  # noqa: PLC0415
 
     assert Draft202012Validator(schema).is_valid(payload)
-    converted = openapi_schema_to_json_schema(schema, {})
+    spec = {"openapi": "3.1.0"}
+    converted = openapi_schema_to_json_schema(schema, spec)
     response = {"content": {"application/json": {"schema": schema}}}
     output = extract_output_schema(
-        {"responses": {"200": response}}, {}, lambda _ref: {}
+        {"responses": {"200": response}}, spec, lambda _ref: {}
     )
     if "anyOf" in schema:
         assert Draft202012Validator(converted).is_valid(payload)
@@ -409,7 +410,11 @@ def test_output_applicators_are_preserved_or_safely_omitted(
         validator.validate(payload)
         assert not validator.is_valid({"extra": 3})
     else:
-        assert output is None
+        assert output is not None
+        validator = Draft202012Validator(output)
+        validator.validate(payload)
+        assert not validator.is_valid({"value": [1]})
+        assert not validator.is_valid({"value": ["ok", "extra"]})
 
 
 @pytest.mark.parametrize(

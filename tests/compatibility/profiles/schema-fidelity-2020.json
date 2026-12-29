@@ -1,0 +1,58 @@
+[
+  {
+    "key": "tuple-request",
+    "source": "https://spec.openapis.org/oas/v3.1.2.html#schema-object",
+    "revision": "3.1.2",
+    "role": "generator",
+    "scope": "tuple request examples",
+    "component": "schema mapper",
+    "requirement_level": "scoped example",
+    "applicability": "applicable",
+    "reason": "Applicable to the specified generated-tool scenario.",
+    "nodes": [
+      "tests/compatibility/test_baseline.py::test_tuple_request"
+    ]
+  },
+  {
+    "key": "oas-tuple-wire-example",
+    "source": "https://spec.openapis.org/oas/v3.2.1.html#schema-object",
+    "revision": "3.2.1",
+    "role": "generator",
+    "scope": "tuple input validation and upstream dispatch for valid and invalid payloads",
+    "component": "schema mapper",
+    "requirement_level": "prefixItems and items; bounded example",
+    "applicability": "applicable",
+    "reason": "OpenAPI 3.2.1 schema tuple and runtime validation enabled.",
+    "nodes": [
+      "tests/integration/test_tuple_validation_wire.py::test_tuple_is_enforced_on_wire"
+    ]
+  },
+  {
+    "key": "oas-recursive-schema-wire",
+    "source": "https://spec.openapis.org/oas/v3.1.0.html#schema-object",
+    "revision": "3.1.0",
+    "role": "generator",
+    "scope": "recursive local schema references retained in definitions and validated before upstream dispatch",
+    "component": "schema mapper",
+    "requirement_level": "$ref and $defs; bounded example",
+    "applicability": "applicable",
+    "reason": "OpenAPI 3.1.0 local recursive schemas and runtime validation.",
+    "nodes": [
+      "tests/integration/test_schema_2020_recursive_wire.py::test_recursive_schemas_are_enforced_on_wire"
+    ]
+  },
+  {
+    "key": "oas-dynamic-input-wire",
+    "source": "https://spec.openapis.org/oas/v3.1.0.html#schema-object",
+    "revision": "3.1.0",
+    "role": "generator",
+    "scope": "one dynamic anchor in a recursive input, valid and invalid nested values",
+    "component": "schema mapper",
+    "requirement_level": "JSON Schema 2020-12 dynamic reference example",
+    "applicability": "applicable",
+    "reason": "A unique local anchor without a change of resource scope.",
+    "nodes": [
+      "tests/integration/test_schema_2020_dynamic_wire.py::test_dynamic_schemas_are_enforced_on_wire"
+    ]
+  }
+]

@@ -18,7 +18,17 @@ class ArraySchemaHandler(SchemaHandler):
             schema_has_type(schema, "array")
             or any(
                 key in schema
-                for key in ("items", "contains", "minContains", "maxContains")
+                for key in (
+                    "items",
+                    "contains",
+                    "minContains",
+                    "maxContains",
+                    "prefixItems",
+                    "unevaluatedItems",
+                    "minItems",
+                    "maxItems",
+                    "uniqueItems",
+                )
             )
         )
 
@@ -30,6 +40,14 @@ class ArraySchemaHandler(SchemaHandler):
 
         Handles items and array constraints.
         """
+        if "prefixItems" in openapi_schema:
+            json_schema["prefixItems"] = [
+                self.converter.convert(item) for item in openapi_schema["prefixItems"]
+            ]
+        if "unevaluatedItems" in openapi_schema:
+            json_schema["unevaluatedItems"] = self.converter.convert(
+                openapi_schema["unevaluatedItems"]
+            )
         if "items" in openapi_schema:
             json_schema["items"] = self.converter.convert(openapi_schema["items"])
         if "contains" in openapi_schema:

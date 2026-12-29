@@ -95,11 +95,12 @@ established without narrowing the source schema, or when the schema uses
 keywords, references, or a dialect that the output conversion cannot reliably
 preserve. Eligible schemas can include `patternProperties`, `minProperties`,
 `maxProperties`, `dependentRequired`, `dependentSchemas`, and `propertyNames`.
-Schemas using `oneOf`, `not`, `prefixItems`, or unsafe references are omitted.
-In OpenAPI 3.0, direct required properties marked `writeOnly` are optional in
-responses; ambiguous composed cases remain omitted. Schemas with `writeOnly: true`
-in later OpenAPI versions are omitted. HEAD operations also omit it because
-their responses have no body.
+In modern OpenAPI documents, eligible object responses can contain arrays with
+positional `prefixItems`. Schemas using unsupported compositions or unsafe
+references are omitted. In OpenAPI 3.0 directly required `writeOnly` properties
+are optional in responses. Ambiguous composed cases remain omitted. In 3.1
+and 3.2 the annotation does not change `required`. HEAD responses have no body.
+
 The tool still returns successful responses as text and includes structured
 content for JSON objects.
 
@@ -187,15 +188,10 @@ it cannot determine the wall-clock order of events at a remote service.
 
 ### Input validation and schema dialects
 
-Generated input validation uses JSON Schema draft 2020-12 against the generated
-`inputSchema`. The converter recognizes the 2020-12 dialect and the OpenAPI
-3.1 and 3.2 dialect identifiers, and diagnoses unsupported explicit dialects
-in input schemas, including nested schema positions and local references. It
-normalizes supported dialect declarations during conversion. It preserves
-`contains`, `minContains` and `maxContains`. Other keywords, including
-`prefixItems`, are outside this validation subset. OpenAPI 3.0 `nullable`
-remains supported. The `none` runtime validation option disables generated
-argument validation.
+Generated servers validate inputs using JSON Schema 2020-12. The
+[schema validation guide](schema-validation.md) lists supported dialects,
+tuple validation, conditional assertions, recursive inputs and limitations.
+Use `--runtime-validation none` to disable generated argument validation.
 
 Supply a single bundled specification. The loader can fetch the URL selected
 on the command line, but reference validation only uses that document. Bundle

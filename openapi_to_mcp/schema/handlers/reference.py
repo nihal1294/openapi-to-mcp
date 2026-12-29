@@ -5,6 +5,7 @@ from typing import Any
 
 import requests.utils
 
+from openapi_to_mcp.schema.anchors import resolve_anchor
 from openapi_to_mcp.schema.handlers.base import (
     INTERNAL_CYCLIC_REFERENCE_MARKER,
     SchemaHandler,
@@ -29,6 +30,9 @@ class ReferenceHandler(SchemaHandler):
         Handles $ref resolution and cycle detection.
         """
         ref_path = openapi_schema["$ref"]
+        if self.converter.registry is not None:
+            json_schema.update(self.converter.registry.reference(ref_path))
+            return
 
         if self.converter.is_ref_on_stack(ref_path):
             logger.warning(
@@ -95,7 +99,7 @@ class ReferenceHandler(SchemaHandler):
 
         json_schema["description"] = f"(from ref: {ref_path})"
 
-    def resolve_ref(self, ref: str) -> dict[str, Any]:
+    def resolve_ref(self, ref: str) -> dict[str, Any]:  # noqa: C901, PLR0911
         """
         Resolves a simple local $ref within the OpenAPI document.
         Limited support for complex or external refs. Issues warnings on failure.
@@ -106,6 +110,13 @@ class ReferenceHandler(SchemaHandler):
         Returns:
             The resolved schema dictionary or an error object if resolution fails
         """
+        if ref.startswith("#") and not ref.startswith("#/"):
+            target = resolve_anchor(
+                ref, self.converter.full_spec, self.converter.root_schema
+            )
+            if isinstance(target, dict):
+                return target
+            return {"description": f"Unresolved reference: {ref}"}
         if not ref.startswith("#/"):
             logger.warning(
                 "Reference '%s' not resolved (external or complex refs not supported).",

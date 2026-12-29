@@ -236,7 +236,7 @@ class Upstream(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         if self.path == "/write-only" and self.status == 201:
-            self.wfile.write(b"{}")
+            self.wfile.write(b'{"secret":"ok"}')
         elif self.path == "/pattern":
             self.wfile.write(b'{"x":"ok"}')
         elif self.path == "/tuple":
@@ -264,8 +264,6 @@ def _exercise(rpc: object) -> None:
         "default",
         "scalar",
         "exclusive",
-        "tuple",
-        "writeOnly",
         "headStatus",
     ):
         assert "outputSchema" not in tools[name]
@@ -304,11 +302,14 @@ def _exercise_successes(call, tools: dict, schema: dict) -> None:
     assert not result.get("isError", False)
     assert result["content"][0]["text"] == "hello"
     assert "structuredContent" not in result
-    for status, payload in ((200, {"a": "ok"}), (201, {})):
+    for status, payload in ((200, {"a": "ok"}), (201, {"secret": "ok"})):
         Upstream.status = status
         result = call("tools/call", {"name": "writeOnly", "arguments": {}})
         assert not result.get("isError", False)
         assert json.loads(result["content"][0]["text"]) == payload
+        assert result["structuredContent"] == payload
+        Draft202012Validator(tools["writeOnly"]["outputSchema"]).validate(payload)
+    assert not Draft202012Validator(tools["writeOnly"]["outputSchema"]).is_valid({})
     Upstream.status = 200
     for name, payload in (("pattern", {"x": "ok"}), ("tuple", {"value": ["ok"]})):
         source_schema = _spec()["paths"][f"/{name}"]["get"]["responses"]["200"][
@@ -318,12 +319,7 @@ def _exercise_successes(call, tools: dict, schema: dict) -> None:
         result = call("tools/call", {"name": name, "arguments": {}})
         assert not result.get("isError", False)
         assert json.loads(result["content"][0]["text"]) == payload
-        if name == "pattern":
-            validator = Draft202012Validator(tools[name]["outputSchema"])
-            assert result["structuredContent"] == payload
-            validator.validate(result["structuredContent"])
-            assert not validator.is_valid({"y": "unexpected"})
-            assert not validator.is_valid({"x": 1})
+        _validate_structured_result(name, payload, result, tools[name]["outputSchema"])
     exclusive_schema = _spec()["paths"]["/exclusive"]["get"]["responses"]["200"][
         "content"
     ]["application/json"]["schema"]
@@ -333,6 +329,20 @@ def _exercise_successes(call, tools: dict, schema: dict) -> None:
         result = call("tools/call", {"name": "exclusive", "arguments": {}})
         assert not result.get("isError", False)
         assert json.loads(result["content"][0]["text"]) == payload
+
+
+def _validate_structured_result(
+    name: str, payload: dict, result: dict, schema: dict
+) -> None:
+    validator = Draft202012Validator(schema)
+    assert result["structuredContent"] == payload
+    validator.validate(payload)
+    invalid = (
+        ({"y": "unexpected"}, {"x": 1})
+        if name == "pattern"
+        else ({"value": [1]}, {"value": ["ok", "extra"]})
+    )
+    assert all(not validator.is_valid(value) for value in invalid)
 
 
 def test_output_schema_on_transport(project: tuple[Path, str]) -> None:

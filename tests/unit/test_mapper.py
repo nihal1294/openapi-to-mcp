@@ -286,9 +286,7 @@ def test_mapper_non_strict_skips_invalid_operation_and_reports() -> None:
     assert report["skipped_operations"][0]["path"] == "/bad"
 
 
-def test_mapper_schema_error_skip_overrides_strict(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_mapper_schema_error_skip_overrides_strict() -> None:
     spec = {
         "openapi": "3.0.0",
         "info": {"title": "Schema Skip", "version": "1.0.0"},
@@ -309,7 +307,7 @@ def test_mapper_schema_error_skip_overrides_strict(
                         {
                             "name": "q",
                             "in": "query",
-                            "schema": {"type": "string", "description": "raise"},
+                            "schema": {"type": "string", "$schema": "urn:unsupported"},
                         }
                     ],
                     "responses": {"200": {"description": "OK"}},
@@ -318,16 +316,6 @@ def test_mapper_schema_error_skip_overrides_strict(
         },
     }
 
-    def fake_convert(
-        schema: dict[str, Any], _: dict[str, Any], *, raise_on_error: bool = False
-    ) -> dict[str, Any]:
-        if schema.get("description") == "raise":
-            raise SchemaError("Broken schema")
-        return {"type": "string"}
-
-    monkeypatch.setattr(
-        "openapi_to_mcp.mapping.mapper.openapi_schema_to_json_schema", fake_convert
-    )
     mapper = Mapper(spec=spec, strict=True, on_schema_error="skip")
 
     tools = mapper.map_tools()
@@ -339,9 +327,7 @@ def test_mapper_schema_error_skip_overrides_strict(
     assert report["skipped_operations"][0]["path"] == "/bad"
 
 
-def test_mapper_schema_error_fail_overrides_non_strict(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_mapper_schema_error_fail_overrides_non_strict() -> None:
     spec = {
         "openapi": "3.0.0",
         "info": {"title": "Schema Fail", "version": "1.0.0"},
@@ -353,7 +339,7 @@ def test_mapper_schema_error_fail_overrides_non_strict(
                         {
                             "name": "q",
                             "in": "query",
-                            "schema": {"type": "string", "description": "raise"},
+                            "schema": {"type": "string", "$schema": "urn:unsupported"},
                         }
                     ],
                     "responses": {"200": {"description": "OK"}},
@@ -362,16 +348,6 @@ def test_mapper_schema_error_fail_overrides_non_strict(
         },
     }
 
-    def fake_convert(
-        schema: dict[str, Any], _: dict[str, Any], *, raise_on_error: bool = False
-    ) -> dict[str, Any]:
-        if schema.get("description") == "raise":
-            raise SchemaError("Broken schema")
-        return {"type": "string"}
-
-    monkeypatch.setattr(
-        "openapi_to_mcp.mapping.mapper.openapi_schema_to_json_schema", fake_convert
-    )
     mapper = Mapper(spec=spec, strict=False, on_schema_error="fail")
 
     with pytest.raises(

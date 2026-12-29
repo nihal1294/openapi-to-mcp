@@ -4,6 +4,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from openapi_to_mcp.common.exceptions import SchemaError
+from openapi_to_mcp.schema.anchors import resolve_anchor, resolve_dynamic_anchor
 
 OAS_DIALECT_ALIASES = {
     "https://spec.openapis.org/oas/3.1/dialect/2024-11-10": "https://spec.openapis.org/oas/3.1/dialect/base",
@@ -38,7 +39,9 @@ _MAP = frozenset(
 )
 
 
-def check_schema_dialects(schema: object, spec: dict[str, Any]) -> None:
+def check_schema_dialects(
+    schema: object, spec: dict[str, Any], *, allow_dynamic: bool = False
+) -> None:
     """Reject explicit unsupported dialects in schemas and local references.
 
     Only schema-valued keywords are traversed; annotation values are data.
@@ -57,13 +60,18 @@ def check_schema_dialects(schema: object, spec: dict[str, Any]) -> None:
         if "$schema" in node:
             _check(node["$schema"], "$schema")
         pending.extend(_children(node))
+        if allow_dynamic and "$dynamicRef" in node:
+            pending.append(resolve_dynamic_anchor(node["$dynamicRef"], spec, schema))
         ref = node.get("$ref")
         if isinstance(ref, str):
-            if not ref.startswith("#/"):
+            if ref.startswith("#/"):
+                target = _resolve_local(ref, spec)
+            elif ref.startswith("#") and len(ref) > 1:
+                target = resolve_anchor(ref, spec, schema)
+            else:
                 raise SchemaError(
-                    "Only local JSON Pointer references are supported. Bundle external references before generation."
+                    "Only local schema references are supported. Bundle external references before generation."
                 )
-            target = _resolve_local(ref, spec)
             if not isinstance(target, (bool, dict)):
                 raise SchemaError(f"Unresolved local schema reference: {ref}")
             pending.append(target)

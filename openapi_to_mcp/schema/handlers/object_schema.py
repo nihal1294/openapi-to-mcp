@@ -22,6 +22,7 @@ class ObjectSchemaHandler(SchemaHandler):
                 "dependentRequired",
                 "dependentSchemas",
                 "propertyNames",
+                "unevaluatedProperties",
             }
         )
 
@@ -76,7 +77,7 @@ class ObjectSchemaHandler(SchemaHandler):
     def _convert_constraints(
         self, openapi_schema: dict[str, Any], json_schema: dict[str, Any]
     ) -> None:
-        for key in ("additionalProperties", "propertyNames"):
+        for key in ("additionalProperties", "propertyNames", "unevaluatedProperties"):
             value = openapi_schema.get(key)
             if isinstance(value, bool):
                 json_schema[key] = value

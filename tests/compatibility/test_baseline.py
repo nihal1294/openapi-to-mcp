@@ -63,7 +63,13 @@ def test_output_compatibility(  # noqa: PLR0913, PLR0917
             if all(not validator.is_valid(value) for value in invalid)
             else "unsupported"
         )
-    if name in {"object-30", "object-31", "read-only-response"}:
+    if name in {
+        "object-30",
+        "object-31",
+        "read-only-response",
+        "tuple",
+        "annotation-control-31",
+    }:
         assert status == "supported", name
     record_property("compatibility_status", status)
     print(f"\n{name}: {status} (output schema {'present' if output else 'omitted'})")  # noqa: T201
@@ -137,3 +143,37 @@ def test_simple_request() -> None:
     assert not validator.is_valid({})
     assert not validator.is_valid({"requestBody": {}})
     assert not validator.is_valid({"requestBody": {"name": 1}})
+
+
+def test_tuple_request() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "value": {
+                "type": "array",
+                "prefixItems": [{"type": "string"}],
+                "items": False,
+            }
+        },
+        "required": ["value"],
+    }
+    spec = {
+        "openapi": "3.1.2",
+        "info": {"title": "Tuple input", "version": "1"},
+        "paths": {
+            "/item": {
+                "post": {
+                    "operationId": "create",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": schema}},
+                    },
+                    "responses": {"204": {"description": "Created"}},
+                }
+            }
+        },
+    }
+    validator = Draft202012Validator(Mapper(spec=spec).map_tools()[0]["inputSchema"])
+    assert validator.is_valid({"requestBody": {"value": ["ok"]}})
+    assert not validator.is_valid({"requestBody": {"value": [1]}})
+    assert not validator.is_valid({"requestBody": {"value": ["ok", "extra"]}})
