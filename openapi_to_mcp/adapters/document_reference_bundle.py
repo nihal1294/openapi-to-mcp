@@ -11,11 +11,10 @@ from urllib.parse import quote
 import yaml
 
 from openapi_to_mcp.adapters.document_reference_anchors import (
-    DATA_KEYS,
-    MAP_KEYS,
     anchor_index,
     anchor_pointer,
 )
+from openapi_to_mcp.adapters.document_reference_context import children
 from openapi_to_mcp.adapters.document_reference_io import (
     MAX_DOCUMENT_BYTES,
     MAX_DOCUMENTS,
@@ -29,6 +28,7 @@ from openapi_to_mcp.adapters.document_reference_io import (
 from openapi_to_mcp.common.exceptions import SpecLoaderError
 
 _MAX_NESTING = 256
+_MAX_NODES = 100_000
 _BUNDLE_KEY = "x-openapi-mcp-reference-documents"
 _IDENTITY_KEYS = {
     "$id",
@@ -61,7 +61,9 @@ class DocumentBundler:
         self.digests: dict[str, str] = {}
         self.total_bytes = 0
         self.active: set[Path] = set()
-        self.seen: dict[Path, dict[int, bool]] = {}
+        self.seen: dict[Path, dict[int, set[str]]] = {}
+        self.rewritten: set[tuple[Path, int]] = set()
+        self.visited_nodes = 0
         self.anchors: dict[Path, dict[str, list[str]]] = {}
 
     def bundle(self, spec: dict[str, Any], *, source_size: int = 0) -> dict[str, Any]:
@@ -95,12 +97,12 @@ class DocumentBundler:
             )
         self.active.add(path)
         try:
-            self.seen[path] = {}
-            self._walk(self.documents[path], path, depth, set(), 0, keyed_map=False)
+            self.seen.setdefault(path, {})
+            self._walk(self.documents[path], path, depth, set(), 0, role="object")
         finally:
             self.active.remove(path)
 
-    def _load(self, path: Path, depth: int) -> None:
+    def _load(self, path: Path) -> None:
         if path in self.active:
             raise SpecLoaderError(
                 "Cyclic references between documents are unsupported."
@@ -123,7 +125,20 @@ class DocumentBundler:
             validate_self_identity(document, path, self.root)
         self.documents[path] = document
         self.digests[self._key(path)] = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        self._visit_document(path, depth)
+        self.seen[path] = {}
+
+    def _visit_target(self, path: Path, node: object, depth: int, role: str) -> None:
+        if depth > MAX_REFERENCE_DEPTH:
+            raise SpecLoaderError("Reference depth limit exceeded.")
+        if path in self.active:
+            raise SpecLoaderError(
+                "Cyclic references between documents are unsupported."
+            )
+        self.active.add(path)
+        try:
+            self._walk(node, path, depth, set(), 0, role=role)
+        finally:
+            self.active.remove(path)
 
     def _walk(  # noqa: C901, PLR0913
         self,
@@ -133,56 +148,68 @@ class DocumentBundler:
         ancestors: set[int],
         nesting: int,
         *,
-        keyed_map: bool,
+        role: str,
     ) -> None:
         if not isinstance(node, (dict, list)):
             return
         if nesting > _MAX_NESTING or id(node) in ancestors:
             raise SpecLoaderError("Cyclic or excessively nested YAML document.")
-        seen = self.seen[path]
-        if id(node) in seen:
-            if seen[id(node)] != keyed_map:
-                raise SpecLoaderError("YAML alias appears in incompatible contexts.")
+        roles = self.seen[path].setdefault(id(node), set())
+        if role in roles:
             return
-        seen[id(node)] = keyed_map
+        if (
+            roles
+            and ({role, *roles} & {"link", "link_map"})
+            and ({role, *roles} & {"object", "map", "schema", "schema_map"})
+        ):
+            raise SpecLoaderError(
+                "Reference target appears in incompatible link and schema contexts."
+            )
+        roles.add(role)
+        self.visited_nodes += 1
+        if self.visited_nodes > _MAX_NODES:
+            raise SpecLoaderError("Reference traversal exceeds the node limit.")
         ancestors = ancestors | {id(node)}
         if isinstance(node, list):
+            child_role = "object" if role == "map" else role
             for item in node:
-                self._walk(item, path, depth, ancestors, nesting + 1, keyed_map=False)
+                self._walk(item, path, depth, ancestors, nesting + 1, role=child_role)
             return
-        unsupported = _IDENTITY_KEYS.intersection(node) if not keyed_map else set()
+        is_map = role in {"map", "schema_map", "link_map", "callback_map", "paths_map"}
+        unsupported = _IDENTITY_KEYS.intersection(node) if not is_map else set()
         if unsupported:
             keyword = min(unsupported)
             raise SpecLoaderError(
                 f"Unsupported {keyword}: reference bundling cannot preserve schema identity or dynamic reference semantics."
             )
-        if not keyed_map and "$ref" in node:
-            self._rewrite(node, path, depth)
-        for key, value in node.items():
-            if keyed_map or (
-                key not in DATA_KEYS
-                and not (isinstance(key, str) and key.startswith("x-"))
-            ):
-                self._walk(
-                    value,
-                    path,
-                    depth,
-                    ancestors,
-                    nesting + 1,
-                    keyed_map=key in MAP_KEYS and not keyed_map,
-                )
+        identity = (path, id(node))
+        if not is_map and "$ref" in node and identity not in self.rewritten:
+            self.rewritten.add(identity)
+            self._rewrite(node, path, depth, role)
+        for value, child_role in children(node, role):
+            self._walk(value, path, depth, ancestors, nesting + 1, role=child_role)
 
-    def _rewrite(self, node: dict[str, Any], path: Path, depth: int) -> None:
+    def _rewrite(self, node: dict[str, Any], path: Path, depth: int, role: str) -> None:
         ref = node["$ref"]
         if not isinstance(ref, str):
             raise SpecLoaderError("Reference must be a string.")
         target, fragment = reference_target(ref, path, self.root)
         if target != path:
-            self._load(target, depth + 1)
+            if depth + 1 > MAX_REFERENCE_DEPTH:
+                raise SpecLoaderError("Reference depth limit exceeded.")
+            if target in self.active:
+                raise SpecLoaderError(
+                    "Cyclic references between documents are unsupported."
+                )
+            self._load(target)
         if fragment and not fragment.startswith("/"):
             if target not in self.anchors:
                 self.anchors[target] = anchor_index(self.documents[target])
             fragment = anchor_pointer(self.anchors[target], fragment)
-        ensure_pointer(self.documents[target], fragment, ref)
+        target_node = ensure_pointer(self.documents[target], fragment, ref)
         prefix = "" if target == self.source else f"/{_BUNDLE_KEY}/{self._key(target)}"
         node["$ref"] = "#" + quote(prefix + fragment, safe="/~")
+        if target == path:
+            self._walk(target_node, path, depth, set(), 0, role=role)
+        else:
+            self._visit_target(target, target_node, depth + 1, role)

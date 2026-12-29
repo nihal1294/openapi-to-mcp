@@ -78,11 +78,11 @@ def read_document(root: Path, path: Path) -> tuple[str, int]:
             os.close(fd)
 
 
-def ensure_pointer(document: object, fragment: str, ref: str) -> None:
+def ensure_pointer(document: object, fragment: str, ref: str) -> object:
     """Verify a JSON Pointer exists in the referenced document."""
     current = document
     if not fragment:
-        return
+        return current
     for encoded_token in fragment[1:].split("/"):
         token = encoded_token.replace("~1", "/").replace("~0", "~")
         try:
@@ -96,6 +96,7 @@ def ensure_pointer(document: object, fragment: str, ref: str) -> None:
                 raise KeyError(token)  # noqa: TRY301
         except (KeyError, IndexError, ValueError) as exc:
             raise SpecLoaderError(f"Reference pointer does not exist: {ref}") from exc
+    return current
 
 
 def validate_self_identity(spec: dict, path: Path, root: Path) -> None:
