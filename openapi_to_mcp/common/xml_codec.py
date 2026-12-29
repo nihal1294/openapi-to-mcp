@@ -18,6 +18,8 @@ _IRI = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:[^\x00-\x20<>\"{}|\\^`]*$")
 
 def normalize_xml_schema(spec: dict[str, Any], schema: object) -> dict[str, Any]:  # noqa: C901, PLR0915
     """Return an explicit XML layout; reject ambiguous or unsupported layouts."""
+    version = spec.get("openapi", "")
+    modern = isinstance(version, str) and version.startswith(("3.1.", "3.2."))
 
     def compile_schema(  # noqa: C901, PLR0912, PLR0915
         value: object, inferred: str | None, depth: int, refs: frozenset[str]
@@ -58,7 +60,14 @@ def normalize_xml_schema(spec: dict[str, Any], schema: object) -> dict[str, Any]
             )
         ):
             raise XmlCodecError("Composed or dynamic XML layouts are unsupported.")
+        # In OpenAPI 3.0 this keyword admits null independently of the type.
+        # The XML encoder cannot represent null; later versions treat it as an
+        # annotation and express null through the JSON Schema type instead.
+        if not modern and value.get("nullable", False) is not False:
+            raise XmlCodecError("Nullable XML values are unsupported.")
         kind = value.get("type")
+        if modern and isinstance(kind, list) and len(kind) == 1:
+            kind = kind[0]
         if not isinstance(kind, str) or kind not in _KINDS:
             raise XmlCodecError("XML schemas require a supported explicit type.")
         xml = value.get("xml", {})

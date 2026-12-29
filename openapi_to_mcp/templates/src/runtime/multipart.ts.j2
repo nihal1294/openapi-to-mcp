@@ -34,6 +34,11 @@ function json(value: unknown): string {
   visit(value, new Set());
   return JSON.stringify(value);
 }
+function encodedBytes(value: unknown, maximum: number): Buffer {
+  if (typeof value !== 'string' || value.length > 4 * Math.ceil(maximum / 3) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value) || Buffer.from(value, 'base64').toString('base64') !== value) invalid();
+  return Buffer.from(value);
+}
+
 export function encodeMultipart(value: unknown, metadata: MultipartMetadata, mediaType: string): { data: Buffer; contentType: string } {
   if (!plain(value) || mediaType.toLowerCase() !== 'multipart/form-data' || !Number.isSafeInteger(metadata.maxBytes) || metadata.maxBytes <= 0) invalid();
   const boundary = `mcp-${randomBytes(24).toString('hex')}`;
@@ -69,12 +74,13 @@ export function encodeMultipart(value: unknown, metadata: MultipartMetadata, med
           if (typeof item.filename !== 'string' || !safeQuoted(item.filename) || item.filename === '.' || item.filename === '..') invalid();
           disposition = `Content-Disposition: attachment; filename="${item.filename}"\r\n`;
         }
+      } else if (child.kind === 'encoded') {
+        data = encodedBytes(item, metadata.maxBytes);
       } else if (child.kind === 'object') {
         if (!plain(item)) invalid();
         data = Buffer.from(json(item));
       } else {
-        if ((child.kind === 'string' || child.kind === 'encoded') && typeof item !== 'string') invalid();
-        if (child.kind === 'encoded' && ((item as string).length > 4 * Math.ceil(metadata.maxBytes / 3) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(item as string) || Buffer.from(item as string, 'base64').toString('base64') !== item)) invalid();
+        if (child.kind === 'string' && typeof item !== 'string') invalid();
         if (child.kind === 'boolean' && typeof item !== 'boolean') invalid();
         if ((child.kind === 'number' || child.kind === 'integer') && (typeof item !== 'number' || !Number.isFinite(item))) invalid();
         if (child.kind === 'integer' && !Number.isInteger(item)) invalid();
@@ -115,8 +121,7 @@ export function encodeMultipart(value: unknown, metadata: MultipartMetadata, med
         filename = `; filename="${item.filename}"`;
       }
     } else if (field.kind === 'encoded') {
-      if (typeof item !== 'string' || item.length > 4 * Math.ceil(metadata.maxBytes / 3) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(item) || Buffer.from(item, 'base64').toString('base64') !== item) invalid();
-      data = Buffer.from(item);
+      data = encodedBytes(item, metadata.maxBytes);
     } else if (field.kind === 'object') {
       if (!plain(item)) invalid();
       data = Buffer.from(json(item));
