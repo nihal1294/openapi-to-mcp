@@ -36,6 +36,7 @@ class SchemaConverter:
         self._full_spec = full_spec
         self._ref_stack: list[str] = []
         self._raise_on_error = raise_on_error
+        self.direction = "request"
 
         self._handlers: list[SchemaHandler] = [
             ReferenceHandler(self),
@@ -51,6 +52,18 @@ class SchemaConverter:
     def full_spec(self) -> dict[str, Any]:
         """Get the full OpenAPI spec."""
         return self._full_spec
+
+    @property
+    def is_modern_openapi(self) -> bool:
+        """Whether the specification uses JSON Schema based OpenAPI semantics."""
+        version = self.full_spec.get("openapi", "")
+        if not isinstance(version, str):
+            return False
+        parts = version.split(".")
+        try:
+            return (int(parts[0]), int(parts[1])) >= (3, 1)
+        except ValueError, IndexError:
+            return False
 
     def is_ref_on_stack(self, ref_path: str) -> bool:
         """Check whether a reference is already active in the current stack."""
@@ -110,6 +123,15 @@ class SchemaConverter:
             )
             return {}
 
+        if (
+            "$ref" in openapi_schema
+            and len(openapi_schema) > 1
+            and self.is_modern_openapi
+        ):
+            return self._convert_reference_with_siblings(
+                openapi_schema, include_internal_markers=include_internal_markers
+            )
+
         json_schema: dict[str, Any] = {}
         self._set_inferred_type(openapi_schema, json_schema)
         self._apply_handlers(openapi_schema, json_schema)
@@ -117,6 +139,30 @@ class SchemaConverter:
             json_schema, include_internal_markers=include_internal_markers
         )
         return json_schema
+
+    def _convert_reference_with_siblings(
+        self, schema: dict[str, Any], *, include_internal_markers: bool
+    ) -> dict[str, Any]:
+        """Keep 2020-12 reference and sibling assertions in separate scopes."""
+        target = self.convert(
+            {"$ref": schema["$ref"]}, include_internal_markers=include_internal_markers
+        )
+        siblings = self.convert({k: v for k, v in schema.items() if k != "$ref"})
+        annotations = ("title", "description", "readOnly", "writeOnly", "deprecated")
+        if siblings.keys() <= {*annotations, "default", "examples"}:
+            return {**target, **siblings}
+
+        # Even disjoint keys can interact if flattened, e.g. additionalProperties
+        # in the target must not see properties declared alongside the reference.
+        # Keep branch-specific defaults and examples scoped to their own schemas.
+        result: dict[str, Any] = {"allOf": [target, siblings]}
+        for branch in (target, siblings):
+            for key in (*annotations, "type"):
+                if key in branch:
+                    result[key] = branch[key]
+        if target.pop(INTERNAL_CYCLIC_REFERENCE_MARKER, False):
+            result[INTERNAL_CYCLIC_REFERENCE_MARKER] = True
+        return result
 
     def _set_inferred_type(
         self, openapi_schema: dict[str, Any], json_schema: dict[str, Any]
@@ -133,7 +179,17 @@ class SchemaConverter:
         for handler in self._handlers:
             if not handler.can_handle(openapi_schema):
                 continue
+            typed = "type" in json_schema
             self._run_handler(handler, openapi_schema, json_schema)
+            # Preserve types declared by the source or a resolved reference.
+            # In 2020-12 a type-specific keyword alone does not assert a type.
+            if (
+                not typed
+                and "type" in json_schema
+                and self.is_modern_openapi
+                and not isinstance(handler, ReferenceHandler)
+            ):
+                json_schema.pop("type")
 
     def _run_handler(
         self,
@@ -173,6 +229,8 @@ class SchemaConverter:
         Returns:
             The inferred type, or None if the type cannot be inferred.
         """
+        if self.is_modern_openapi:
+            return None
         if "properties" in openapi_schema:
             return "object"
         if "items" in openapi_schema:
@@ -186,6 +244,7 @@ def openapi_schema_to_json_schema(
     full_spec: dict[str, Any],
     *,
     raise_on_error: bool = False,
+    direction: str = "request",
 ) -> dict[str, Any]:
     """
     Recursively converts an OpenAPI schema object to a JSON Schema object.
@@ -196,10 +255,14 @@ def openapi_schema_to_json_schema(
         openapi_schema: The OpenAPI schema to convert.
         full_spec: The complete OpenAPI specification document.
         raise_on_error: Whether schema handler failures should raise SchemaError.
+        direction: Whether the schema describes a request or response.
 
     Returns:
         The converted JSON Schema.
     """
     check_schema_dialects(openapi_schema, full_spec)
     converter = SchemaConverter(full_spec, raise_on_error=raise_on_error)
+    if direction not in ("request", "response"):
+        raise ValueError("direction must be request or response")
+    converter.direction = direction
     return converter.convert(openapi_schema)

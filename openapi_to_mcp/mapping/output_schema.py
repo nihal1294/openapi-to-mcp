@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 from openapi_to_mcp.common.exceptions import SchemaError
@@ -40,7 +41,19 @@ _ANNOTATIONS = frozenset(
 _COMMON_KEYWORDS = frozenset(
     {"type", "enum", "const", "nullable", "$ref", "allOf", "anyOf"}
 )
-_OBJECT_KEYWORDS = frozenset({"properties", "required", "additionalProperties"})
+_OBJECT_KEYWORDS = frozenset(
+    {
+        "properties",
+        "required",
+        "additionalProperties",
+        "minProperties",
+        "maxProperties",
+        "patternProperties",
+        "propertyNames",
+        "dependentRequired",
+        "dependentSchemas",
+    }
+)
 _ARRAY_KEYWORDS = frozenset({"items", "minItems", "maxItems", "uniqueItems"})
 _STRING_KEYWORDS = frozenset({"minLength", "maxLength", "pattern"})
 _NUMBER_KEYWORDS = frozenset(
@@ -116,12 +129,18 @@ def extract_output_schema(  # noqa: C901, PLR0911, PLR0912
             if (
                 _possibly_nullable(schema, resolve_ref, set())
                 or not _raw_object_guarantee(schema, resolve_ref, set())
-                or _has_unsafe_conversion(schema, resolve_ref, set())
+                or _has_unsafe_conversion(
+                    schema,
+                    resolve_ref,
+                    set(),
+                    directional=str(spec.get("openapi", "")).startswith("3.0."),
+                    modern=str(spec.get("openapi", "")).startswith(("3.1.", "3.2.")),
+                )
             ):
                 return None
             try:
                 converted = openapi_schema_to_json_schema(
-                    schema, spec, raise_on_error=True
+                    schema, spec, raise_on_error=True, direction="response"
                 )
             except SchemaError:
                 logger.warning(
@@ -296,13 +315,18 @@ def _has_unsafe_conversion(  # noqa: C901, PLR0911, PLR0912
     schema: dict[str, Any],
     resolve_ref: Callable[[str], dict[str, Any]],
     active_refs: set[str],
+    *,
+    directional: bool,
+    modern: bool,
 ) -> bool:
     """Reject source schema semantics the converter cannot faithfully preserve."""
     if any(
         key not in _SUPPORTED_KEYWORDS and not key.startswith("x-") for key in schema
     ):
         return True
-    if schema.get("writeOnly") is True:
+    if schema.get("writeOnly") is True and not directional:
+        return True
+    if not _valid_object_constraints(schema):
         return True
     schema_type = schema.get("type")
     types = [schema_type] if isinstance(schema_type, str) else schema_type
@@ -320,16 +344,29 @@ def _has_unsafe_conversion(  # noqa: C901, PLR0911, PLR0912
     types = types or []
     if schema.get("nullable") is True and not types:
         return True
-    if any(key in schema for key in _OBJECT_KEYWORDS) and "object" not in types:
+    untyped = modern and not types
+    if (
+        not untyped
+        and any(key in schema for key in _OBJECT_KEYWORDS)
+        and "object" not in types
+    ):
         return True
     if any(key in schema for key in _ARRAY_KEYWORDS) and "array" not in types:
         return True
-    if any(key in schema for key in _STRING_KEYWORDS) and "string" not in types:
+    if (
+        not untyped
+        and any(key in schema for key in _STRING_KEYWORDS)
+        and "string" not in types
+    ):
         return True
-    if any(key in schema for key in _NUMBER_KEYWORDS) and not {
-        "integer",
-        "number",
-    }.intersection(types):
+    if (
+        not untyped
+        and any(key in schema for key in _NUMBER_KEYWORDS)
+        and not {
+            "integer",
+            "number",
+        }.intersection(types)
+    ):
         return True
     if "format" in schema:
         fmt = schema["format"]
@@ -351,30 +388,70 @@ def _has_unsafe_conversion(  # noqa: C901, PLR0911, PLR0912
             return True
         resolved = resolve_ref(ref)
         if not isinstance(resolved, dict) or _has_unsafe_conversion(
-            resolved, resolve_ref, active_refs | {ref}
+            resolved,
+            resolve_ref,
+            active_refs | {ref},
+            directional=directional,
+            modern=modern,
         ):
             return True
-    properties = schema.get("properties", {})
-    if not isinstance(properties, dict):
-        return True
-    children = list(properties.values())
-    children.extend(
-        schema[key] for key in ("items", "additionalProperties") if key in schema
-    )
+    children = _property_schemas(schema)
+    # Across composition branches a required list and its directional property
+    # may be declared separately. Avoid promising that such a rewrite is safe.
     for key in ("allOf", "anyOf"):
         if key in schema:
             branches = schema[key]
             if not isinstance(branches, list) or not branches:
                 return True
+            directional = False
             children.extend(branches)
     return any(
         not isinstance(child, (dict, bool))
         or (
             isinstance(child, dict)
-            and _has_unsafe_conversion(child, resolve_ref, active_refs)
+            and _has_unsafe_conversion(
+                child, resolve_ref, active_refs, directional=directional, modern=modern
+            )
         )
         for child in children
     )
+
+
+def _valid_object_constraints(schema: dict[str, Any]) -> bool:
+    for key in ("minProperties", "maxProperties"):
+        if key in schema and (type(schema[key]) is not int or schema[key] < 0):
+            return False
+    for key in (
+        "properties",
+        "patternProperties",
+        "dependentSchemas",
+        "dependentRequired",
+    ):
+        if key in schema and not isinstance(schema[key], dict):
+            return False
+    for pattern in schema.get("patternProperties", {}):
+        try:
+            re.compile(pattern)
+        except re.error, OverflowError, TypeError:
+            return False
+    return all(
+        isinstance(names, list)
+        and all(isinstance(name, str) for name in names)
+        and len(set(names)) == len(names)
+        for names in schema.get("dependentRequired", {}).values()
+    )
+
+
+def _property_schemas(schema: dict[str, Any]) -> list[object]:
+    children: list[object] = []
+    for key in ("properties", "patternProperties", "dependentSchemas"):
+        children.extend(schema.get(key, {}).values())
+    children.extend(
+        schema[key]
+        for key in ("items", "additionalProperties", "propertyNames")
+        if key in schema
+    )
+    return children
 
 
 def _has_resolution_error(schema: dict[str, Any]) -> bool:
@@ -387,11 +464,8 @@ def _has_resolution_error(schema: dict[str, Any]) -> bool:
         )
     ):
         return True
-    children: list[object] = []
-    properties = schema.get("properties")
-    if isinstance(properties, dict):
-        children.extend(properties.values())
-    children.extend(schema.get(key) for key in ("items", "additionalProperties", "not"))
+    children = _property_schemas(schema)
+    children.append(schema.get("not"))
     for key in ("allOf", "anyOf", "oneOf"):
         branches = schema.get(key)
         if isinstance(branches, list):

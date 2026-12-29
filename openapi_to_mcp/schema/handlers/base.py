@@ -23,6 +23,13 @@ class SchemaConverterProtocol(Protocol):
     creating circular imports.
     """
 
+    direction: str
+
+    @property
+    def is_modern_openapi(self) -> bool:
+        """Whether the spec uses modern JSON Schema semantics."""
+        ...
+
     def convert(
         self,
         openapi_schema: object,
