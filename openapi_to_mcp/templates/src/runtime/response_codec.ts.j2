@@ -1,8 +1,10 @@
+import { TextDecoder } from 'node:util';
 {% if runtime_validation == 'input' %}import Ajv2020Module from 'ajv/dist/2020.js';
 {% endif %}import { decodeXml } from './xml_codec.js';
 import { createToolExecutionError } from './errors.js';
 import type { ResponseMediaMetadata } from './response.js';
 
+const MAX_XML_BYTES = 1024 * 1024;
 const MAX_ITEM_BYTES = 64 * 1024;
 const MAX_ITEMS = 1024;
 const STREAM_TYPES = new Set(['application/x-ndjson', 'application/ndjson', 'application/json-seq', 'text/event-stream']);
@@ -21,7 +23,53 @@ function invalidResponse(): never {
   throw createToolExecutionError('invalid_response_media', 'upstream', false, 'Upstream response does not match the documented response media.');
 }
 
+function xmlText(bytes: Buffer, contentType: unknown): { text: string; utf8: boolean } {
+  if (bytes.length > MAX_XML_BYTES) return invalidResponse();
+  const header = typeof contentType === 'string' ? contentType : '';
+  const mentions = [...header.matchAll(/(?:^|;)\s*charset\b/gi)];
+  const matches = [...header.matchAll(/(?:^|;)\s*charset\s*=\s*(?:"([^";]*)"|([^;\s]*))\s*(?=;|$)/gi)];
+  const prefixOffset = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  const declaration = bytes.subarray(prefixOffset, prefixOffset + 1024).toString('latin1').match(/^<\?xml\s+[^?]*\?>/i)?.[0];
+  const declaredEncoding = declaration?.match(/\bencoding\s*=\s*(["'])([^"']+)\1/i)?.[2];
+  const bomEncoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
+    : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : undefined;
+  const charset = mentions.length === 1 && matches.length === 1 ? (matches[0]?.[1] ?? matches[0]?.[2] ?? '')
+    : mentions.length === 0 ? (bomEncoding ?? declaredEncoding ?? null) : null;
+  let decoder: TextDecoder | undefined;
+  try {
+    if (charset) decoder = new TextDecoder(charset, { fatal: true });
+    else if (mentions.length === 0 && charset === null) decoder = new TextDecoder('utf-8', { fatal: true });
+  } catch { /* Unsupported charset: return replacement-decoded text. */ }
+  if (decoder) {
+    try {
+      const text = decoder.decode(bytes).replace(/^\uFEFF/, '');
+      const declaration = text.match(/^<\?xml\s+[^?]*\?>/i)?.[0];
+      const encoding = declaration?.match(/\bencoding\s*=\s*(["'])([^"']+)\1/i)?.[2];
+      let declaredUtf8 = true;
+      if (encoding) {
+        try { declaredUtf8 = new TextDecoder(encoding).encoding === 'utf-8'; }
+        catch { declaredUtf8 = false; }
+      }
+      return { text, utf8: decoder.encoding === 'utf-8' && declaredUtf8 };
+    } catch { /* Malformed bytes: return replacement-decoded text. */ }
+  }
+  let replacement: TextDecoder;
+  try { replacement = new TextDecoder(charset || 'utf-8'); }
+  catch { replacement = new TextDecoder('utf-8'); }
+  return { text: replacement.decode(bytes).replace(/^\uFEFF/, ''), utf8: false };
+}
+
 export function decodeResponseBytes(bytes: Buffer, media: ResponseMediaMetadata | undefined, contentType: unknown): { value: unknown; text: string; stream: boolean; structured: boolean } {
+  if (media?.xml) {
+    const { text, utf8 } = xmlText(bytes, contentType);
+{% if runtime_validation == 'input' %}    try {
+      if (utf8 && media.xmlSchema) {
+        const value = decodeXml(text, media.xml);
+        if (ajv.compile(media.xmlSchema)(value)) return { value, text, stream: false, structured: true };
+      }
+    } catch { /* Preserve the upstream text when validation or decoding fails. */ }
+{% endif %}    return { value: text, text, stream: false, structured: false };
+  }
   let text: string;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''); }
   catch { return invalidResponse(); }
@@ -80,15 +128,6 @@ export function decodeResponseBytes(bytes: Buffer, media: ResponseMediaMetadata 
     return { value: items, text, stream: true, structured: true };
 {% else %}    return invalidResponse();
 {% endif %}  }
-  if (media?.xml) {
-{% if runtime_validation == 'input' %}    try {
-      if (media.xmlSchema) {
-        const value = decodeXml(text, media.xml);
-        if (ajv.compile(media.xmlSchema)(value)) return { value, text, stream: false, structured: true };
-      }
-    } catch { /* Preserve the upstream text when validation or decoding fails. */ }
-{% endif %}    return { value: text, text, stream: false, structured: false };
-  }
   if (type === 'application/json' || type.endsWith('+json')) {
     try { return { value: JSON.parse(text), text, stream: false, structured: true }; } catch { return invalidResponse(); }
   }

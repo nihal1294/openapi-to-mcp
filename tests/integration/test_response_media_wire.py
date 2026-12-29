@@ -31,6 +31,7 @@ def _spec() -> dict:
                 },
             }
         },
+        "json": {"application/json": {"schema": {"type": "object"}}},
         "image": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
         "stream": {
             "application/x-ndjson": {
@@ -80,18 +81,23 @@ class Upstream(wire.Upstream):
     oversized = False
     route_status = 200
     xml_payload: bytes | None = None
+    xml_content_type = "application/xml"
+    bad_stream_encoding = False
 
     def do_GET(self) -> None:  # noqa: N802
         self.send_response(self.route_status if self.path == "/route" else 200)
         self.send_header("ETag", '"tag"')
         self.send_header("Set-Cookie", "secret=do-not-copy")
         if self.path in ("/xml", "/route"):
-            self.send_header("Content-Type", "application/xml")
+            self.send_header("Content-Type", self.xml_content_type)
             payload = (
                 self.xml_payload
                 if self.xml_payload is not None
                 else (b"<item>" if self.invalid else b"<item><name>ok</name></item>")
             )
+        elif self.path == "/json":
+            self.send_header("Content-Type", "application/json")
+            payload = b'{"name":"\xff"}'
         elif self.path == "/image":
             self.send_header("Content-Type", "image/png")
             payload = b"\x89PNG\x00\xff"
@@ -108,16 +114,86 @@ class Upstream(wire.Upstream):
         else:
             self.send_header("Content-Type", "application/x-ndjson")
             payload = b'{"id":"bad"}\n' if self.invalid else b'{"id":1}\n{"id":2}\n'
+            if self.bad_stream_encoding:
+                payload = b'{"id":1,"bad":"\xff"}\n'
             if self.oversized:
                 payload = b'{"id":1,"filler":"' + b"x" * 70000 + b'"}\n'
         self.end_headers()
         self.wfile.write(payload)
 
 
+def _check_xml_fallback(call: Callable[[str], dict]) -> None:
+    for content_type, payload, expected in (
+        (
+            "application/xml; charset=iso-8859-1",
+            b"<item><name>caf\xe9</name></item>",
+            "<item><name>café</name></item>",
+        ),
+        (
+            'application/xml; charset="ISO-8859-1"',
+            b"<item><name>caf\xe9</name></item>",
+            "<item><name>café</name></item>",
+        ),
+        (
+            "application/xml; charset=iso-8859-1",
+            b"<item><name>ok</name></item>",
+            "<item><name>ok</name></item>",
+        ),
+        (
+            "application/xml; charset=unknown-charset",
+            b"<item>\xff</item>",
+            "<item>�</item>",
+        ),
+        ("application/xml", b"<item>\xff</item>", "<item>�</item>"),
+        (
+            "application/xml; charset=utf-8; charset=iso-8859-1",
+            b"<item><name>ok</name></item>",
+            "<item><name>ok</name></item>",
+        ),
+        (
+            "application/xml; charset=utf-16le",
+            "<item><name>café</name></item>".encode("utf-16le"),
+            "<item><name>café</name></item>",
+        ),
+        (
+            "application/xml",
+            b'<?xml version="1.0" encoding="iso-8859-1"?><item><name>caf\xe9</name></item>',
+            '<?xml version="1.0" encoding="iso-8859-1"?><item><name>café</name></item>',
+        ),
+        (
+            "application/xml",
+            b"\xff\xfe" + "<item><name>ok</name></item>".encode("utf-16le"),
+            "<item><name>ok</name></item>",
+        ),
+        (
+            "application/xml",
+            b'<?xml version="1.0" encoding="iso-8859-1"?><item><name>ok</name></item>',
+            '<?xml version="1.0" encoding="iso-8859-1"?><item><name>ok</name></item>',
+        ),
+    ):
+        Upstream.xml_content_type = content_type
+        Upstream.xml_payload = payload
+        try:
+            result = call("xml")
+            assert not result.get("isError", False)
+            assert "structuredContent" not in result
+            assert result["content"][0]["text"] == expected
+        finally:
+            Upstream.xml_content_type = "application/xml"
+            Upstream.xml_payload = None
+
+
 def _exercise(rpc: Callable[[str, dict], dict]) -> None:
     def call(name: str) -> dict:
         return rpc("tools/call", {"name": name, "arguments": {}})
 
+    _check_xml_fallback(call)
+    assert call("json")["isError"] is True
+    Upstream.bad_stream_encoding = True
+    try:
+        assert call("stream")["isError"] is True
+    finally:
+        Upstream.bad_stream_encoding = False
     xml = call("xml")
     assert xml["structuredContent"] == {"name": "ok"}
     assert xml["_meta"]["responseHeaders"] == {"etag": '"tag"'}
@@ -218,7 +294,12 @@ def test_xml_without_validation_remains_text(
     project_without_validation: tuple[Path, str],
 ) -> None:
     def exercise(rpc: Callable[[str, dict], dict]) -> None:
-        result = rpc("tools/call", {"name": "xml", "arguments": {}})
+        def call(name: str) -> dict:
+            return rpc("tools/call", {"name": name, "arguments": {}})
+
+        _check_xml_fallback(call)
+        assert call("json")["isError"] is True
+        result = call("xml")
         assert "structuredContent" not in result
         assert result["content"][0]["text"] == "<item><name>ok</name></item>"
 
