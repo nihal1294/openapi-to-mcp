@@ -185,7 +185,4 @@ class DocumentBundler:
             fragment = anchor_pointer(self.anchors[target], fragment)
         ensure_pointer(self.documents[target], fragment, ref)
         prefix = "" if target == self.source else f"/{_BUNDLE_KEY}/{self._key(target)}"
-        if prefix:
-            node["$ref"] = "#" + quote(prefix + fragment, safe="/~")
-        elif target != path:
-            node["$ref"] = "#" + quote(fragment, safe="/~")
+        node["$ref"] = "#" + quote(prefix + fragment, safe="/~")

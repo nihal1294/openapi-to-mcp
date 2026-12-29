@@ -18,6 +18,8 @@ MAP_KEYS = {
     "headers",
     "securitySchemes",
     "callbacks",
+    "pathItems",
+    "mediaTypes",
     "links",
     "content",
     "paths",
