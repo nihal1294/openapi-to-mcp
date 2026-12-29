@@ -15,7 +15,11 @@ class ArraySchemaHandler(SchemaHandler):
         """Check if this handler can process the given schema."""
         # Handle explicit type=array or schemas with 'items'
         return isinstance(schema, dict) and (
-            schema_has_type(schema, "array") or "items" in schema
+            schema_has_type(schema, "array")
+            or any(
+                key in schema
+                for key in ("items", "contains", "minContains", "maxContains")
+            )
         )
 
     def handle(
@@ -26,11 +30,17 @@ class ArraySchemaHandler(SchemaHandler):
 
         Handles items and array constraints.
         """
-        if "type" not in json_schema:
-            json_schema["type"] = "array"
+        if "items" in openapi_schema:
+            json_schema["items"] = self.converter.convert(openapi_schema["items"])
+        if "contains" in openapi_schema:
+            json_schema["contains"] = self.converter.convert(openapi_schema["contains"])
 
-        json_schema["items"] = self.converter.convert(openapi_schema.get("items", {}))
-
-        for key in ["minItems", "maxItems", "uniqueItems"]:
+        for key in [
+            "minItems",
+            "maxItems",
+            "uniqueItems",
+            "minContains",
+            "maxContains",
+        ]:
             if key in openapi_schema:
                 json_schema[key] = openapi_schema[key]

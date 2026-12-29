@@ -181,3 +181,19 @@ If an HTTP adapter reports a non-cancellation failure while cancellation is
 occurring, the runtime retains that failure and does not retry after the caller
 has cancelled. This reflects the adapter outcome observable by the runtime;
 it cannot determine the wall-clock order of events at a remote service.
+
+### Input validation and schema dialects
+
+Generated input validation uses JSON Schema draft 2020-12 against the generated
+`inputSchema`. The converter recognizes the 2020-12 dialect and the OpenAPI
+3.1 and 3.2 dialect identifiers, and diagnoses unsupported explicit dialects
+in input schemas, including nested schema positions and local references. It
+normalizes supported dialect declarations during conversion. It preserves
+`contains`, `minContains` and `maxContains`. Other keywords, including
+`prefixItems`, are outside this validation subset. OpenAPI 3.0 `nullable`
+remains supported. The `none` runtime validation option disables generated
+argument validation.
+
+Supply a single bundled specification. The loader can fetch the URL selected
+on the command line, but reference validation only uses that document. Bundle
+references to other files or URLs before generating a server.
