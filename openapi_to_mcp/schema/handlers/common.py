@@ -20,6 +20,21 @@ class CommonSchemaHandler(SchemaHandler):
     ) -> None:
         """Copies common keywords from OpenAPI schema to JSON schema."""
         self._copy_common_keywords(openapi_schema, json_schema)
+        if self.converter.is_modern_openapi and "type" not in openapi_schema:
+            # Assertions apply only to matching instance types. In particular,
+            # propertyNames often supplies a pattern without an explicit type.
+            for key in (
+                "pattern",
+                "minLength",
+                "maxLength",
+                "minimum",
+                "maximum",
+                "exclusiveMinimum",
+                "exclusiveMaximum",
+                "multipleOf",
+            ):
+                if key in openapi_schema:
+                    json_schema[key] = openapi_schema[key]
         self._handle_nullable(openapi_schema, json_schema)
 
     def _copy_common_keywords(

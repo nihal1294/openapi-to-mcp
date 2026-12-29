@@ -93,10 +93,13 @@ non-JSON, nullable, non-object, or cannot be resolved, the schema is omitted.
 Schemas are also omitted when their object shape or nested types cannot be
 established without narrowing the source schema, or when the schema uses
 keywords, references, or a dialect that the output conversion cannot reliably
-preserve. For example, schemas using `oneOf`, `not`, `patternProperties`, or
-`prefixItems` are omitted. Schemas with `writeOnly: true` are also omitted
-because the response may omit a write-only required property. HEAD operations
-also omit it because their responses have no body.
+preserve. Eligible schemas can include `patternProperties`, `minProperties`,
+`maxProperties`, `dependentRequired`, `dependentSchemas`, and `propertyNames`.
+Schemas using `oneOf`, `not`, `prefixItems`, or unsafe references are omitted.
+In OpenAPI 3.0, direct required properties marked `writeOnly` are optional in
+responses; ambiguous composed cases remain omitted. Schemas with `writeOnly: true`
+in later OpenAPI versions are omitted. HEAD operations also omit it because
+their responses have no body.
 The tool still returns successful responses as text and includes structured
 content for JSON objects.
 

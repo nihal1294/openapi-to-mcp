@@ -301,7 +301,7 @@ def test_media_order_does_not_change_output_schema() -> None:
     assert extract_output_schema(first, {}, lambda _ref: {}) is not None
 
 
-def test_exclusive_branches_with_dropped_constraints_omit_output_schema() -> None:
+def test_exclusive_branches_remain_outside_output_subset() -> None:
     schema = {
         "oneOf": [
             {"type": "object", "maxProperties": 1},
@@ -391,19 +391,25 @@ def test_exclusive_and_negative_compositions_omit_output_schema(
         ),
     ],
 )
-def test_unsupported_applicators_omit_schema_for_valid_payload(
+def test_output_applicators_are_preserved_or_safely_omitted(
     schema: dict[str, Any], payload: dict[str, Any]
 ) -> None:
     from openapi_to_mcp.schema.converter import openapi_schema_to_json_schema  # noqa: PLC0415
 
     assert Draft202012Validator(schema).is_valid(payload)
     converted = openapi_schema_to_json_schema(schema, {})
-    assert not Draft202012Validator(converted).is_valid(payload)
     response = {"content": {"application/json": {"schema": schema}}}
-    assert (
-        extract_output_schema({"responses": {"200": response}}, {}, lambda _ref: {})
-        is None
+    output = extract_output_schema(
+        {"responses": {"200": response}}, {}, lambda _ref: {}
     )
+    if "anyOf" in schema:
+        assert Draft202012Validator(converted).is_valid(payload)
+        assert output is not None
+        validator = Draft202012Validator(output)
+        validator.validate(payload)
+        assert not validator.is_valid({"extra": 3})
+    else:
+        assert output is None
 
 
 @pytest.mark.parametrize(
@@ -473,7 +479,7 @@ def test_dialect_and_reference_semantics_are_guarded() -> None:
     assert extract_output_schema(op, {}, lambda _ref: {"type": "object"}) is None
 
 
-def test_unsupported_nested_reference_schema_is_omitted() -> None:
+def test_nested_reference_preserves_closed_patterns() -> None:
     schema = {
         "type": "object",
         "properties": {"data": {"$ref": "#/components/schemas/Unsafe"}},
@@ -485,15 +491,26 @@ def test_unsupported_nested_reference_schema_is_omitted() -> None:
     }
     spec = {"components": {"schemas": {"Unsafe": target}}}
     response = {"content": {"application/json": {"schema": schema}}}
+    output = extract_output_schema(
+        {"responses": {"200": response}}, spec, lambda _ref: target
+    )
+    assert output is not None
+    validator = Draft202012Validator(output)
+    validator.validate({"data": {"x": "ok"}})
+    assert not validator.is_valid({"data": {"x": 4}})
+    assert not validator.is_valid({"data": {"other": "ok"}})
+
+
+def test_invalid_pattern_cannot_be_advertised() -> None:
+    schema = {"type": "object", "patternProperties": {"[": {"type": "string"}}}
+    response = {"content": {"application/json": {"schema": schema}}}
     assert (
-        extract_output_schema(
-            {"responses": {"200": response}}, spec, lambda _ref: target
-        )
+        extract_output_schema({"responses": {"200": response}}, {}, lambda _ref: {})
         is None
     )
 
 
-def test_write_only_required_response_does_not_advertise_schema() -> None:
+def test_write_only_required_response_is_optional_in_openapi_30() -> None:
     from openapi_schema_validator import OAS30ReadValidator  # noqa: PLC0415
 
     from openapi_to_mcp.schema.converter import openapi_schema_to_json_schema  # noqa: PLC0415
@@ -504,9 +521,9 @@ def test_write_only_required_response_does_not_advertise_schema() -> None:
         "required": ["secret"],
     }
     assert OAS30ReadValidator(schema).is_valid({})
-    assert not Draft202012Validator(openapi_schema_to_json_schema(schema, {})).is_valid(
-        {}
-    )
+    spec = {"openapi": "3.0.0"}
+    converted = openapi_schema_to_json_schema(schema, spec, direction="response")
+    assert Draft202012Validator(converted).is_valid({})
     good = {
         "content": {
             "application/json": {
@@ -519,14 +536,14 @@ def test_write_only_required_response_does_not_advertise_schema() -> None:
         }
     }
     alternate = {"content": {"application/json": {"schema": schema}}}
-    assert (
-        extract_output_schema(
-            {"responses": {"200": good, "201": alternate}},
-            {"openapi": "3.0.0"},
-            lambda _ref: {},
-        )
-        is None
+    output = extract_output_schema(
+        {"responses": {"200": good, "201": alternate}}, spec, lambda _ref: {}
     )
+    assert output is not None
+    validator = Draft202012Validator(output)
+    validator.validate({"ok": True})
+    validator.validate({})
+    assert not validator.is_valid({"secret": 4})
 
 
 def test_write_only_nested_reference_and_literal_metadata() -> None:

@@ -257,7 +257,6 @@ def _exercise(rpc: object) -> None:
         "default",
         "scalar",
         "exclusive",
-        "pattern",
         "tuple",
         "writeOnly",
         "headStatus",
@@ -267,6 +266,10 @@ def _exercise(rpc: object) -> None:
     assert not head_result.get("isError", False)
     assert head_result["content"][0]["type"] == "text"
     assert "structuredContent" not in head_result
+    _exercise_successes(call, tools, schema)
+
+
+def _exercise_successes(call, tools: dict, schema: dict) -> None:
     validator = Draft202012Validator(schema)
     for status, expected in ((200, {"a": "ok"}), (201, {"b": "created"})):
         Upstream.status = status
@@ -308,6 +311,12 @@ def _exercise(rpc: object) -> None:
         result = call("tools/call", {"name": name, "arguments": {}})
         assert not result.get("isError", False)
         assert json.loads(result["content"][0]["text"]) == payload
+        if name == "pattern":
+            validator = Draft202012Validator(tools[name]["outputSchema"])
+            assert result["structuredContent"] == payload
+            validator.validate(result["structuredContent"])
+            assert not validator.is_valid({"y": "unexpected"})
+            assert not validator.is_valid({"x": 1})
     exclusive_schema = _spec()["paths"]["/exclusive"]["get"]["responses"]["200"][
         "content"
     ]["application/json"]["schema"]
