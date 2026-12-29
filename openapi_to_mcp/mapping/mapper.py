@@ -8,7 +8,11 @@ from typing import TYPE_CHECKING, Any
 from openapi_to_mcp.common import MappingError, SchemaError
 from openapi_to_mcp.common.error_policy import ErrorMode, resolve_error_mode
 from openapi_to_mcp.common.exceptions import PolicyConfigError
-from openapi_to_mcp.common.form_media import normalize_form_media, resolve_local
+from openapi_to_mcp.common.form_media import (
+    normalize_form_media,
+    resolve_local,
+    schema_kind,
+)
 from openapi_to_mcp.common.openapi_compatibility import (
     format_openapi_finding,
     openapi_operation_findings,
@@ -429,8 +433,6 @@ class Mapper:
                     if "swagger" in self.spec
                     else resolve_local(self.spec, param)
                 )
-                if not isinstance(param, dict):
-                    continue
 
             param_name = param.get("name")
             param_in = param.get("in")
@@ -459,6 +461,12 @@ class Mapper:
                 param_schema_openapi, self.spec, raise_on_error=True
             )
 
+            if "swagger" not in self.spec and not media_type:
+                validate_parameter(
+                    {**param, "schema": param_schema_json},
+                    openapi_version=self.spec.get("openapi"),
+                )
+
             if "description" in param:
                 param_schema_json["description"] = param["description"]
             add_parameter_example(param, param_schema_json, self._resolve_ref)
@@ -475,7 +483,7 @@ class Mapper:
                     "style": param.get("style"),
                     "explode": param.get("explode"),
                     "allow_reserved": param.get("allowReserved"),
-                    "_schema_type": param_schema_json.get("type"),
+                    "_schema_type": schema_kind(param_schema_json),
                     **(
                         {"content_type": media_type, "form": form_metadata}
                         if param_in == "querystring"

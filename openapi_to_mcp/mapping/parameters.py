@@ -3,6 +3,7 @@
 from typing import Any
 
 from openapi_to_mcp.common.exceptions import MappingError
+from openapi_to_mcp.common.form_media import schema_kind
 
 _STYLES = {
     "path": {"simple", "label", "matrix"},
@@ -20,7 +21,7 @@ def validate_parameter(  # noqa: C901, PLR0912
     location = parameter.get("in")
     if location == "querystring":
         return
-    if location not in _STYLES:
+    if not isinstance(location, str) or location not in _STYLES:
         raise MappingError("Unsupported parameter location")
     if "content" in parameter:
         content = parameter["content"]
@@ -42,7 +43,7 @@ def validate_parameter(  # noqa: C901, PLR0912
     if not isinstance(explode, bool):
         raise MappingError("Parameter explode must be boolean")
     schema = parameter.get("schema", {})
-    schema_type = schema.get("type") if isinstance(schema, dict) else None
+    schema_type = schema_kind(schema) if isinstance(schema, dict) else None
     modern_deep = openapi_version is not None and _at_least_32(openapi_version)
     legacy_deep = not modern_deep and "explode" not in parameter
     if style == "deepObject" and (
@@ -92,15 +93,7 @@ def _has_nested_shape(schema: dict[str, Any]) -> bool:
     for child in children:
         if not isinstance(child, dict):
             continue
-        child_type = child.get("type")
-        if (
-            child_type in ("array", "object")
-            or (
-                isinstance(child_type, list)
-                and any(item in ("array", "object") for item in child_type)
-            )
-            or any(key in child for key in ("properties", "items"))
-        ):
+        if _has_nested_value(child):
             return True
         if any(
             isinstance(branch, dict) and _has_nested_value(branch)
@@ -112,10 +105,14 @@ def _has_nested_shape(schema: dict[str, Any]) -> bool:
 
 
 def _has_nested_value(schema: dict[str, Any]) -> bool:
-    value_type = schema.get("type")
-    return value_type in ("array", "object") or any(
-        key in schema for key in ("items", "properties")
-    )
+    value_type = schema_kind(schema)
+    if isinstance(value_type, str) and value_type in ("array", "object"):
+        return True
+    if isinstance(value_type, list) and any(
+        isinstance(item, str) and item in ("array", "object") for item in value_type
+    ):
+        return True
+    return any(key in schema for key in ("items", "properties"))
 
 
 def _at_least_32(version: str) -> bool:
