@@ -12,7 +12,9 @@ from openapi_to_mcp.adapters.document_reference_anchors import (
     anchor_index,
     anchor_pointer,
 )
+from openapi_to_mcp.adapters.document_reference_checks import check_reference
 from openapi_to_mcp.adapters.document_reference_context import (
+    IDENTITY_KEYS,
     children,
     is_openapi_document,
 )
@@ -21,13 +23,11 @@ from openapi_to_mcp.adapters.document_reference_io import (
     MAX_DOCUMENTS,
     MAX_REFERENCE_DEPTH,
     MAX_TOTAL_BYTES,
-    ensure_pointer,
     read_document,
     reference_target,
     resolve_source_root,
     validate_self_identity,
 )
-from openapi_to_mcp.adapters.document_reference_scope import check_fragment_scope
 from openapi_to_mcp.adapters.document_reference_yaml import (
     detach_aliases,
     load_yaml_document,
@@ -40,13 +40,6 @@ if TYPE_CHECKING:
 _MAX_NESTING = 256
 _MAX_NODES = 100_000
 _BUNDLE_KEY = "x-openapi-mcp-reference-documents"
-_IDENTITY_KEYS = {
-    "$id",
-    "$dynamicAnchor",
-    "$dynamicRef",
-    "$recursiveRef",
-    "$recursiveAnchor",
-}
 
 
 class DocumentBundler:
@@ -61,6 +54,7 @@ class DocumentBundler:
         self.seen: dict[Path, dict[int, set[str]]] = {}
         self.rewritten: set[tuple[Path, int]] = set()
         self.visited_nodes = 0
+        self.dialect_work = [0]
         self.anchors: dict[Path, dict[str, list[str]]] = {}
 
     def bundle(
@@ -158,7 +152,7 @@ class DocumentBundler:
                 self._walk(item, path, depth, ancestors, nesting + 1, role=child_role)
             return
         is_map = role in {"map", "schema_map", "link_map", "callback_map", "paths_map"}
-        unsupported = _IDENTITY_KEYS.intersection(node) if not is_map else set()
+        unsupported = IDENTITY_KEYS.intersection(node) if not is_map else set()
         if unsupported:
             keyword = min(unsupported)
             raise SpecLoaderError(
@@ -188,10 +182,14 @@ class DocumentBundler:
             if target not in self.anchors:
                 self.anchors[target] = anchor_index(self.documents[target])
             fragment = anchor_pointer(self.anchors[target], fragment)
-        check_fragment_scope(
-            self.documents[target], fragment, role, self.documents[self.source]
+        target_node = check_reference(
+            self.documents[target],
+            fragment,
+            ref,
+            role,
+            source_spec=self.documents[self.source],
+            work=self.dialect_work,
         )
-        target_node = ensure_pointer(self.documents[target], fragment, ref)
         prefix = "" if target == self.source else f"/{_BUNDLE_KEY}/{self._key(target)}"
         node["$ref"] = "#" + quote(prefix + fragment, safe="/~")
         if target == path:

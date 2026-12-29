@@ -7,6 +7,13 @@ from typing import Any
 from openapi_to_mcp.schema.dialects import _ARRAY, _MAP, _SINGLE
 
 DATA_KEYS = {"example", "default", "enum", "const", "examples"}
+IDENTITY_KEYS = {
+    "$id",
+    "$dynamicAnchor",
+    "$dynamicRef",
+    "$recursiveRef",
+    "$recursiveAnchor",
+}
 MAP_KEYS = {
     "properties",
     "patternProperties",

@@ -6,19 +6,21 @@ from openapi_to_mcp.adapters.document_reference_context import (
     is_openapi_document,
     named_children,
 )
+from openapi_to_mcp.adapters.document_reference_dialects import document_default
 from openapi_to_mcp.adapters.document_reference_io import MAX_POINTER_DEPTH
 from openapi_to_mcp.common.exceptions import SpecLoaderError
-from openapi_to_mcp.schema.dialects import _ARRAY, _MAP, _SINGLE, SUPPORTED_DIALECTS
+from openapi_to_mcp.schema.dialects import _ARRAY, _MAP, _SINGLE
 
 _SCOPE_KEYS = {"$id", "$dynamicAnchor", "$recursiveAnchor"}
 
 
 def check_fragment_scope(
     document: object, fragment: str, role: str, source_spec: dict
-) -> None:
-    """Reject ancestor schema resource declarations that would be lost."""
+) -> object:
+    """Check ancestor resources and return the selected schema's inherited dialect."""
+    inherited = document_default(document, source_spec)
     if role != "schema" or not fragment:
-        return
+        return inherited
     tokens = fragment[1:].split("/")
     if len(tokens) > MAX_POINTER_DEPTH:
         raise SpecLoaderError("Reference pointer exceeds the depth limit.")
@@ -27,16 +29,8 @@ def check_fragment_scope(
     for encoded in tokens:
         if current_role == "schema" and isinstance(current, dict):
             unsafe = _SCOPE_KEYS.intersection(current)
-            source_version = source_spec.get("openapi", "")
-            modern_source = isinstance(
-                source_version, str
-            ) and source_version.startswith(("3.1.", "3.2."))
-            if "$schema" in current and (
-                not modern_source
-                or not isinstance(current["$schema"], str)
-                or current["$schema"] not in SUPPORTED_DIALECTS
-            ):
-                unsafe.add("$schema")
+            if "$schema" in current:
+                inherited = current["$schema"]
             if unsafe:
                 raise SpecLoaderError(
                     f"Unsupported ancestor {min(unsafe)}: cannot preserve schema resource scope."
@@ -49,7 +43,8 @@ def check_fragment_scope(
             index = int(key)
             current = current[index] if index < len(current) else None
         else:
-            return
+            return inherited
+    return inherited
 
 
 def _child_role(node: object, role: str, key: str) -> str:  # noqa: PLR0911

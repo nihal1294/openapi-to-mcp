@@ -47,7 +47,7 @@ def test_legacy_openapi_cannot_silently_inherit_2020_schema_dialect(
         },
     )
     monkeypatch.setenv("OPENAPI_MCP_REFERENCE_ROOT", str(tmp_path))
-    with pytest.raises(SpecLoaderError, match=r"ancestor \$schema"):
+    with pytest.raises(SpecLoaderError, match=r"schema dialect"):
         SpecLoader(str(source)).load_and_validate()
 
 

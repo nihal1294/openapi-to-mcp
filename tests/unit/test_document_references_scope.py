@@ -143,5 +143,5 @@ def test_unsupported_inherited_dialect_is_rejected_before_child_read(
         },
     )
     monkeypatch.setenv("OPENAPI_MCP_REFERENCE_ROOT", str(tmp_path))
-    with pytest.raises(SpecLoaderError, match=r"ancestor \$schema"):
+    with pytest.raises(SpecLoaderError, match=r"schema dialect"):
         SpecLoader(str(source)).load_and_validate()
